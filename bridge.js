@@ -27,15 +27,23 @@ if(!Array.isArray(state.viewers)||!state.users||!state.config)state=fresh();
 const orbitaPublicSaimo=Object.freeze({
  live:'https://canais-saimo.pages.dev/', vod:'https://filmes-saimo.pages.dev/'
 });
-const orbitaPublicFenix='https://fenixflix.fenixhub.online/manifest.json';
+const legacyFenix='https://fenixflix.fenixhub.online/manifest.json';
+const orbitaPublicFenix='https://fenixflix.fenixhub.online/qualities=4k,1080p,720p,sd%7Caudio=dublado,legendado%7Ccatalogs=populares_movie,populares_series,recentes_movie,recentes_series,sazonal_movie,episodios_novos%7Cfallback=1/manifest.json';
+let defaultsChanged=false;
 if(state.verifiedDefaultProfilesV1!==true){
  // Do not replace a custom provider, local import, profile, or watch history.
  if(!state.config.saimo&&!state.saimoRoots&&!state.localSaimo)state.saimoRoots={...orbitaPublicSaimo};
  if(!state.config.fenix)state.config.fenix=orbitaPublicFenix;
  state.verifiedDefaultProfilesV1=true;
- // Saved removal is respected on all later opens.
- try{save();}catch(_){}
+ defaultsChanged=true;
 }
+// Only replace the old default, not a custom address or a removed profile.
+if(state.configuredFenixCatalogV1!==true){
+ if(state.config.fenix===legacyFenix)state.config.fenix=orbitaPublicFenix;
+ state.configuredFenixCatalogV1=true;
+ defaultsChanged=true;
+}
+if(defaultsChanged){try{save();}catch(_){}}
 function save(){localStorage.setItem(storeKey,JSON.stringify(state));}
 function user(){return state.users[state.active]||(state.users[state.active]={favorites:{},progress:{},positions:{},requests:[]});}
 function webURL(raw,relative){
@@ -336,7 +344,7 @@ function parseSaimoFiles(files,options={}){
  function clip(row,vod=false){
    if(!row)return null;
    const url=vod&&options.upgradeVodHTTPS?saimoVodMediaURL(str(row.url)):webURL(str(row.url));
-   const reason=row.blocked?'restricted':streamReason(row,url)||(/\.ts$/i.test(new URL(url).pathname)?'format':'');
+   const reason=row.blocked?'restricted':streamReason(row,url);
    if(reason)return drop(reason,row);
    return {url,quality:str(row.quality),audio:str(row.audio),label:str(row.label)};
  }
@@ -974,6 +982,7 @@ function format(raw,uri){
  const hint=str(raw.contentType||raw.mimeType||raw.format).toLowerCase(), path=new URL(uri).pathname;
  if(/mpegurl|m3u8|hls/.test(hint)||/\.m3u8$/i.test(path))return 'hls';
  if(/\.mpd$/i.test(path)||/dash/.test(hint))return 'dash';
+ if(/\.(?:ts|m2ts)$/i.test(path)||/mp2t|mpeg.?ts|m2ts/.test(hint))return 'mpegts';
  if(/^audio(?:\/|$)/.test(hint)||/\.(?:mp3|aac|m4a|opus|oga|ogg|flac|wav)$/i.test(path))return 'audio';
  return hint||'video';
 }
@@ -988,7 +997,7 @@ function streamReason(r,url){
  if(r.drm||r.license||r.licenseUrl||r.headers&&suppliedHeaders(r.headers)||suppliedHeaders(hd.proxyHeaders)||hd.notWebReady||r.notWebReady)return 'restricted';
  if(r.externalUrl||r.ytId&&!raw)return 'external';
  if(!url||url.includes('|'))return 'address';
- if(/\.(?:mkv|avi|zip|mpd)$/i.test(new URL(url).pathname)||format(r,url)==='dash')return 'format';
+ if(/\.(?:mkv|avi|zip)$/i.test(new URL(url).pathname))return 'format';
  return '';
 }
 // Keep display-only metadata, never a restricted URL, token, or request header.

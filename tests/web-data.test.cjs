@@ -107,7 +107,7 @@ test('Stremio catalog pagination and remote details/episodes with TMDB pt-BR fal
  assert.equal(d.seasons[0].episodes[0].id,'tt12345:1:2');
  assert.equal((await adapter.seasonDetails({item:d,season:1})).episodes[0].title,'Um capítulo');
  const src=await adapter.sources({item:d,season:1,episode:2,episodeId:'tt12345:1:2'});
- assert.equal(src.items.length,1);assert.equal(src.items[0].subtitles[0].lang,'por');
+ assert.equal(src.items.length,2);assert.equal(src.items[0].subtitles[0].lang,'por');assert.equal(src.items[1].format,'dash');
  assert.ok(calls.filter(x=>x.uri.includes('01234567')).every(x=>x.uri.startsWith('https://api.themoviedb.org/')));
 });
 test('player gets only local adapter resolver; unsupported native export reports limitation',async()=>{
@@ -219,7 +219,7 @@ test('first open seeds both Órbita profiles exactly once without replacing loca
  assert.equal((await adapter.settings()).providers.every(x=>x.configured),true);
  assert.equal(calls.length,0);
  const data=JSON.parse(saved.get('cena-pwa-state-v1'));
- assert.equal(data.config.fenix,'https://fenixflix.fenixhub.online/manifest.json');
+ assert.equal(data.config.fenix,'https://fenixflix.fenixhub.online/qualities=4k,1080p,720p,sd%7Caudio=dublado,legendado%7Ccatalogs=populares_movie,populares_series,recentes_movie,recentes_series,sazonal_movie,episodios_novos%7Cfallback=1/manifest.json');
  assert.equal(data.saimoRoots.live,'https://canais-saimo.pages.dev/');
  assert.equal(data.saimoRoots.vod,'https://filmes-saimo.pages.dev/');
  assert.equal(data.verifiedDefaultProfilesV1,true);
@@ -321,11 +321,11 @@ test('a Fênix card finds exact unwatched Saimo match and retains signed short-l
  },{...state({fenix:'https://fenix-feed.test/manifest.json'}),saimoRoots:{vod:'https://saimo-lists.test/vod/'}});
  const r=await adapter.sources({item:{id:'tt929292',imdbId:'tt929292',type:'movie',source:'fenix',title:'A Casa',year:'1990',tmdbId:'350'}});
  assert.equal(r.providers.saimo.compatible,3);assert.equal(r.providers.saimo.omitted,2);
- assert.equal(r.providers.fenix.compatible,1);assert.equal(r.providers.fenix.omitted,5);
- assert.deepEqual(JSON.parse(JSON.stringify(r.providers.fenix.reasons)),{format:1,address:1,torrent:1,external:1,restricted:1});
+ assert.equal(r.providers.fenix.compatible,2);assert.equal(r.providers.fenix.omitted,4);
+ assert.deepEqual(JSON.parse(JSON.stringify(r.providers.fenix.reasons)),{address:1,torrent:1,external:1,restricted:1});
  assert.deepEqual(Array.from(r.items.filter(x=>x.provider==='Saimo'),x=>x.audio),['Dublado','Legendado','Dublado']);
  assert.deepEqual(Array.from(r.unavailable.filter(x=>x.provider==='Saimo'), x=>[x.reason,x.audio]), [['address','Dublado'],['format','Legendado']]);
- assert.equal(r.unavailable.filter(x=>x.provider==='Fênix Flix').length,5);
+ assert.equal(r.unavailable.filter(x=>x.provider==='Fênix Flix').length,4);
  const restricted=r.unavailable.find(x=>x.reason==='restricted');
  assert.equal(restricted.quality,'1080p');assert.equal(restricted.audio,'Dublado');
  assert.doesNotMatch(JSON.stringify(r.unavailable),/https?:|magnet:|Referer|protected\.test|restricted\.mp4/);
@@ -365,4 +365,30 @@ test('authorized JSON streams and sources arrays plus episode maps are additive,
  const x=(await adapter.search({source:'fenix',type:'series'})).items[0];
  const r=await adapter.sources({item:x,season:1,episode:2,episodeId:'e2'});
  assert.deepEqual(Array.from(r.items,y=>y.url),['https://media.test/s01e02.mp4','https://media.test/s01e02-alt.mp4']);
+});
+
+test('legacy Fênix defaults migrate once; deliberate config and removal survive',async()=>{
+ const legacy='https://fenixflix.fenixhub.online/manifest.json';
+ const never=()=>{throw Error('settings must not fetch')};
+ const load=data=>{
+  const {saved}=instance(never,data);
+  return JSON.parse(saved.get('cena-pwa-state-v1'));
+ };
+ assert.match(load(state({fenix:legacy})).config.fenix,/episodios_novos%7Cfallback=1/);
+ assert.equal(load(state({})).config.fenix,undefined);
+ assert.equal(load(state({fenix:'https://custom.test/manifest.json'})).config.fenix,'https://custom.test/manifest.json');
+ assert.equal(load({...state({fenix:legacy}),configuredFenixCatalogV1:true}).config.fenix,legacy);
+});
+test('TS and clear DASH survive source selection without weakening protection or HTTPS checks',async()=>{
+ const data={channels:[{id:'test-live',title:'Test',type:'live',streams:[
+  {url:'https://test.invalid/test.ts'},
+  {url:'https://test.invalid/manifest.mpd'},
+  {url:'https://test.invalid/secured.mpd',drm:true},
+  {url:'http://test.invalid/plain.ts'}
+ ]}]};
+ const {adapter}=instance(()=>data,state({saimo:'https://fixture.test/index.json'}));
+ const {items}=await adapter.live({});
+ const r=await adapter.sources({item:items[0]});
+ assert.deepEqual(Array.from(r.items,x=>x.format),['mpegts','dash']);
+ assert.deepEqual(Array.from(r.unavailable,x=>x.reason),['restricted','address']);
 });

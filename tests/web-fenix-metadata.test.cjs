@@ -107,7 +107,7 @@ test('Stremio catalog pagination and remote details/episodes with TMDB pt-BR fal
  assert.equal(d.seasons[0].episodes[0].id,'tt12345:1:2');
  assert.equal((await adapter.seasonDetails({item:d,season:1})).episodes[0].title,'Um capítulo');
  const src=await adapter.sources({item:d,season:1,episode:2,episodeId:'tt12345:1:2'});
- assert.equal(src.items.length,1);assert.equal(src.items[0].subtitles[0].lang,'por');
+ assert.equal(src.items.length,2);assert.equal(src.items[0].subtitles[0].lang,'por');assert.equal(src.items[1].format,'dash');
  assert.ok(calls.filter(x=>x.uri.includes('01234567')).every(x=>x.uri.startsWith('https://api.themoviedb.org/')));
 });
 test('player gets only local adapter resolver; unsupported native export reports limitation',async()=>{

@@ -1,7 +1,7 @@
 # Fontes do Cena Web
 
 Ative apenas catálogos e conteúdos para os quais você tem autorização. O Cena Web
-não tem servidor intermediário: o catálogo, o guia, as legendas e os segmentos HLS
+não tem servidor intermediário: o catálogo, o guia, as legendas e os segmentos HLS, MPEG-TS ou DASH
 devem aceitar HTTPS e o acesso do navegador (CORS). Por exemplo, em um serviço seu,
 configure `Access-Control-Allow-Origin` para a origem exata do Cena Web. A aplicação
 não encaminha cookies, cabeçalhos de sessão de outros aplicativos nem credenciais
@@ -17,6 +17,11 @@ reconstrói endereços, credenciais, catálogos internos ou páginas omitidas do
 A lista de fontes reúne as duas integrações quando há uma correspondência por ID
 estável (IMDb/TMDB ou dados de identificação fornecidos). Para séries, usa os IDs
 dos episódios publicados, sem inventar episódios a partir do TMDB.
+Para novas instalações e para quem ainda usa o endereço-padrão anterior, o Fênix
+Flix anuncia também **Novos Episódios**, com paginação quando o serviço devolve
+mais resultados. Uma configuração personalizada ou removida continua intacta.
+A opção de fontes de reserva é solicitada ao provedor; ela não concede acesso
+a mídias que exigem permissões extras.
 
 ## Catálogo e guia em JSON autorizado
 
@@ -61,6 +66,10 @@ Um item `series` pode incluir `seasons: [{number, episodes}]` e cada episódio
 array `epg` no canal ou um `epgUrl` HTTPS para um array `items`/`programs`, com
 datas ISO 8601 ou timestamps Unix (segundos/milissegundos). Programação de
 demonstração não é apresentada como programação oficial.
+
+MPEG-TS e DASH sem DRM usam bibliotecas de versão fixa, carregadas apenas quando
+necessárias. O navegador precisa suportar Media Source Extensions (MSE) e o codec
+do vídeo. Quando uma fonte de TV não abre, o player pode tentar outra fonte da lista.
 
 Não são compatíveis: endereços TXT não autorizados ou bloqueados no navegador, torrent/magnet, fontes que exigem
 cabeçalhos secretos do APK, DRM ou redirecionamentos em pedidos do catálogo. Se

@@ -2,6 +2,64 @@
 (function(){
 'use strict';
 let active=null, generation=0, guide=new Map();
+// Defer optional engines to the streams that need them. Version and bytes are pinned.
+const formatEngines={
+  mpegts:['https://cdn.jsdelivr.net/npm/mpegts.js@1.8.2/dist/mpegts.min.js','sha384-5dPBQ3PLXPelLRMInb+61xzr8qJPwwZaSe8wEUC/p2ffPpuXjjjUPS9OHUHdZkV8','mpegts'],
+  dash:['https://cdn.jsdelivr.net/npm/dashjs@5.3.0/dist/modern/umd/dash.mediaplayer.min.js','sha384-TE7FMGZvt9eF4FANW/rDtTlGme7KKKXRc+slKCUo6UA0c903tVjy+N5e5Zc6LUuR','dashjs']
+};
+const engineJobs=new Map();
+function optionalEngine(mode){
+  const [src,integrity,name]=formatEngines[mode];
+  if(window[name])return Promise.resolve(window[name]);
+  if(engineJobs.has(mode))return engineJobs.get(mode);
+  const job=new Promise((resolve,reject)=>{
+    const script=document.createElement('script');
+    script.integrity=integrity;script.crossOrigin='anonymous';script.referrerPolicy='no-referrer';
+    script.onload=()=>window[name]?resolve(window[name]):reject(Error('Engine unavailable'));
+    script.onerror=()=>{script.remove();reject(Error('Engine unavailable'));};
+    script.src=src;document.head.append(script);
+  }).catch(err=>{engineJobs.delete(mode);throw err;});
+  engineJobs.set(mode,job);return job;
+}
+async function clearDashManifest(url,signal){
+  const r=await fetch(url,{credentials:'omit',redirect:'error',referrerPolicy:'no-referrer',signal});
+  if(!r.ok||Number(r.headers.get('content-length'))>2000000)throw Error('Invalid manifest');
+  const t=await r.text();
+  if(t.length>2000000||/<!DOCTYPE/i.test(t))throw Error('Invalid manifest');
+  const doc=new DOMParser().parseFromString(t,'application/xml');
+  if(doc.documentElement.localName!=='MPD'||doc.getElementsByTagNameNS('*','parsererror').length||
+      doc.getElementsByTagNameNS('*','ContentProtection').length||
+      Array.from(doc.getElementsByTagName('*')).some(e=>e.hasAttributeNS('http://www.w3.org/1999/xlink','href')))
+    throw Error('Invalid or protected manifest');
+}
+async function attachOptional(s,a,url){
+  const valid=()=>s===active&&s.attempt===a;
+  try{
+    if(!window.MediaSource&&!window.ManagedMediaSource)throw Error('MSE unavailable');
+    if(a.mode==='dash'){
+      a.abort=new AbortController();
+      await clearDashManifest(url,a.abort.signal);
+      if(!valid())return;
+    }
+    const lib=await optionalEngine(a.mode);if(!valid())return;
+    const v=s.video, onError=()=>{if(valid())fail(s,'startup');};
+    if(a.mode==='mpegts'){
+      const flags=lib.getFeatureList();
+      if(!flags.msePlayback||s.live&&!flags.mseLivePlayback)throw Error('MPEG-TS unavailable');
+      const player=lib.createPlayer({type:'mpegts',url,isLive:s.live,cors:true,withCredentials:false},{enableWorker:false,enableStashBuffer:!s.live});
+      s.engine={destroy:()=>player.destroy()};
+      player.on(lib.Events.ERROR,onError);
+      player.attachMediaElement(v);player.load();if(valid())void start(s);
+    }else{
+      // This bundle excludes the protection module. Never supply license settings.
+      const player=lib.MediaPlayer().create();
+      s.engine={destroy:()=>player.destroy()};
+      player.on(lib.MediaPlayer.events.ERROR,onError);
+      player.on(lib.MediaPlayer.events.STREAM_INITIALIZED,()=>{if(valid())void start(s);});
+      player.initialize(v,url,false);
+    }
+  }catch(_){if(valid())fail(s,'startup');}
+}
 const ui=()=>window.CenaUI||{};
 const element=(tag,className,label)=>{const n=document.createElement(tag);if(className)n.className=className;if(label)n.textContent=label;return n;};
 const button=(label,fn)=>{const n=element('button','web-player-btn',label);n.type='button';n.onclick=fn;return n;};
@@ -76,10 +134,11 @@ function stopTransport(s){
   clearTimeout(s.timer);s.timer=0;
   if(s.attempt){
     const a=s.attempt;s.attempt=null;
+    if(a.abort)a.abort.abort();
     clearInterval(a.monitor);
     if(a.callback!=null&&s.video.cancelVideoFrameCallback)s.video.cancelVideoFrameCallback(a.callback);
   }
-  if(s.engine){s.engine.destroy();s.engine=null;}
+  if(s.engine){const engine=s.engine;s.engine=null;try{engine.destroy();}catch(_){}}
   s.video.removeAttribute('src');
   s.video.querySelectorAll('track').forEach(n=>n.remove());
   s.video.load();
@@ -175,9 +234,9 @@ function nativeFullscreenChanged(){
 document.addEventListener('fullscreenchange',nativeFullscreenChanged);
 document.addEventListener('webkitfullscreenchange',nativeFullscreenChanged);
 function audioSelector(s){
-  const v=s.video;
-  const getAudio=()=>s.engine?(s.engine.audioTracks||[]):v.audioTracks?Array.from(v.audioTracks):[];
-  const getSubs=()=>s.engine?(s.engine.subtitleTracks||[]):Array.from(v.textTracks||[]);
+  const v=s.video, engine=s.attempt?.mode==='mse'?s.engine:null;
+  const getAudio=()=>engine?(engine.audioTracks||[]):v.audioTracks?Array.from(v.audioTracks):[];
+  const getSubs=()=>engine?(engine.subtitleTracks||[]):Array.from(v.textTracks||[]);
   const row=element('div','web-player-tracks');
   function select(label,list,value,change,off){
     if(!list.length)return;
@@ -187,11 +246,11 @@ function audioSelector(s){
     field.value=String(value);field.onchange=()=>change(Number(field.value));wrapper.append(field);row.append(wrapper);
   }
   const a=getAudio(), b=getSubs();
-  select('Áudio',a,s.engine?s.engine.audioTrack:Math.max(0,a.findIndex(x=>x.enabled)),index=>{
-    if(s.engine)s.engine.audioTrack=index;else a.forEach((x,i)=>x.enabled=i===index);
+  select('Áudio',a,engine?engine.audioTrack:Math.max(0,a.findIndex(x=>x.enabled)),index=>{
+    if(engine)engine.audioTrack=index;else a.forEach((x,i)=>x.enabled=i===index);
   });
-  select('Legendas',b,s.engine?s.engine.subtitleTrack:b.findIndex(x=>x.mode==='showing'),index=>{
-    if(s.engine){s.engine.subtitleTrack=index;s.engine.subtitleDisplay=index!==-1;}
+  select('Legendas',b,engine?engine.subtitleTrack:b.findIndex(x=>x.mode==='showing'),index=>{
+    if(engine){engine.subtitleTrack=index;engine.subtitleDisplay=index!==-1;}
     else b.forEach((x,i)=>x.mode=i===index?'showing':'disabled');
   },true);
   if(!row.childNodes.length)row.append(element('span','','Esta fonte não oferece outras faixas no navegador.'));
@@ -252,7 +311,10 @@ function load(s,index,option={}){
   const url=source.url, now=performance.now();
   const isHls=(/\.m3u8(?:[?#]|$)/i).test(url)||/mpegurl|^hls$/i.test(String(source.mimeType||source.format||source.type||''));
   const canMse=isHls&&window.Hls&&window.Hls.isSupported();
-  const mode=isHls?(option.mode||(v.canPlayType('application/vnd.apple.mpegurl')?'native':'mse')):'direct';
+  const fmt=String(source.mimeType||source.format||source.type||'');
+  const isDash=/\.mpd(?:[?#]|$)/i.test(url)||/dash/i.test(fmt);
+  const isTs=/\.(?:ts|m2ts)(?:[?#]|$)/i.test(url)||/mp2t|mpeg.?ts|m2ts/i.test(fmt);
+  const mode=isHls?(option.mode||(v.canPlayType('application/vnd.apple.mpegurl')?'native':'mse')):isDash?'dash':isTs?'mpegts':'direct';
   const a={started:false,since:now,frameAt:now,motionAt:now,initialTime:0,mediaTime:0,count:null,
     radio:audioOnly(s),mode,level:option.level??null,candidates:[],candidateRetry:option.retry||0};
   s.attempt=a;
@@ -294,7 +356,8 @@ function load(s,index,option={}){
       const url=mediaUrl(subtitle&&subtitle.url);if(!url)continue;
       const track=element('track');track.kind='subtitles';track.label=String(subtitle.label||subtitle.name||subtitle.lang||'Legenda').slice(0,45);track.srclang=String(subtitle.lang||'und').slice(0,20);track.src=url;v.append(track);
     }
-    v.src=url;void start(s);
+    if(mode==='dash'||mode==='mpegts')void attachOptional(s,a,url);
+    else {v.src=url;void start(s);}
   }
   if(!s.live&&s.attempt===a)s.timer=setTimeout(()=>{if(s===active&&!s.played)fail(s,'startup');},16000);
 }
