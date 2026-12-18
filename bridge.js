@@ -325,16 +325,16 @@ function parseSaimoFiles(files,options={}){
  const titleFold=t=>fold(str(t)).replace(/\s+(?:f?hd|4k|sd)\s*$/i,'').trim();
  const channels=new Map(), all=new Map(), bases=new Map(), hints=new Map(), epg={};
  let skipped=0;
- const rejected={};
- function drop(reason){skipped++;rejected[reason]=(rejected[reason]||0)+1;return null;}
+ const rejected=[];
+ function drop(reason,row){skipped++;if(options.includeUnplayable)rejected.push(sourceUnavailable(row,reason));return null;}
  function clip(row){
    if(!row)return null;
    const url=webURL(str(row.url));
    const reason=row.blocked?'restricted':streamReason(row,url)||(/\.ts$/i.test(new URL(url).pathname)?'format':'');
-   if(reason)return drop(reason);
+   if(reason)return drop(reason,row);
    return {url,quality:str(row.quality),audio:str(row.audio),label:str(row.label)};
  }
- function changes(before){return Object.fromEntries(Object.keys(rejected).flatMap(k=>rejected[k]>(before[k]||0)?[[k,rejected[k]-(before[k]||0)]]:[]));}
+ function changes(before){return rejected.slice(before);}
  function append(target,variants){const known=new Set(target.map(streamKey));variants.forEach(x=>{if(x&&!known.has(streamKey(x))){target.push(x);known.add(streamKey(x));}});}
  function channel(raw){
   const name=str(raw.title).slice(0,160);if(!name||!raw.streams.length)return;
@@ -386,7 +386,7 @@ function parseSaimoFiles(files,options={}){
     let raw=f;
     if(rel){
       const base=bases.get(rel[1]), file=rel[2];
-      if(!base||file.startsWith('/')||file.split('/').some(x=>x==='..'||x==='.'||x==='')){drop('address');return [];}
+      if(!base||file.startsWith('/')||file.split('/').some(x=>x==='..'||x==='.'||x==='')){drop('address',{audio});return [];}
       raw=new URL((/\.[a-z0-9]{2,5}$/i.test(file.split('/').at(-1))?file:file+'.mp4')+(rel[3]||''),base).href;
     }
     const x=clip({url:raw,audio});return x?[x]:[];
@@ -412,11 +412,11 @@ function parseSaimoFiles(files,options={}){
    if(/\.m3u8?$/.test(name)||name==='canais.txt'&&/^\s*#EXTM3U/i.test(txt))parseM3U(txt);
    if(/^filmes-[a-z#]\.txt$/.test(name))for(const line of lines(txt)){
      if(!line||line.startsWith('#'))continue;
-     const [title,...fields]=line.split('\t'), streams=[], before={...rejected};
+     const [title,...fields]=line.split('\t'), streams=[], before=rejected.length;
      for(const field of fields){const eq=field.indexOf('=');if(eq>0)append(streams,variants(field.slice(eq+1),field.slice(0,eq)));}
      const dropped=changes(before);
-     if(streams.length||options.includeUnplayable&&Object.keys(dropped).length){
-      const x=entry('movie',title);if(x){append(x.streams,streams);x._rejected=mergeReasons(x._rejected,dropped);}
+     if(streams.length||options.includeUnplayable&&dropped.length){
+      const x=entry('movie',title);if(x){append(x.streams,streams);x._rejected=list(x._rejected).concat(dropped);}
      }
    }
    if(/^series-[a-z#]\.txt$/.test(name))for(const line of lines(txt)){
@@ -434,10 +434,10 @@ function parseSaimoFiles(files,options={}){
    }else if(current&&/^\d+\t\d+\t/.test(line)){
     const [s,e,version,links]=line.split('\t'), season=Number(s), episode=Number(e);
     if(season>100||episode<1||episode>5000)continue;
-    const before={...rejected}, streams=variants(links,version), dropped=changes(before);
-    if(!streams.length&&!(options.includeUnplayable&&Object.keys(dropped).length))continue;
+    const before=rejected.length, streams=variants(links,version), dropped=changes(before);
+    if(!streams.length&&!(options.includeUnplayable&&dropped.length))continue;
     const key=season+':'+episode,ep=current._ep.get(key)||{id:current.id+':'+key,season,number:episode,title:'Episódio '+e,streams:[]};
-    append(ep.streams,streams);ep._rejected=mergeReasons(ep._rejected,dropped);current._ep.set(key,ep);
+    append(ep.streams,streams);ep._rejected=list(ep._rejected).concat(dropped);current._ep.set(key,ep);
    }
   }
  }
@@ -464,7 +464,7 @@ function parseSaimoFiles(files,options={}){
   }
  }
  const items=Array.from(all.values()).flatMap(({_ep,...item})=>{
-  if(item.type==='movie')return item.streams.length||options.includeUnplayable&&Object.keys(item._rejected||{}).length?[item]:[];
+  if(item.type==='movie')return item.streams.length||options.includeUnplayable&&list(item._rejected).length?[item]:[];
   const sm=new Map();for(const ep of _ep.values()){if(!sm.has(ep.season))sm.set(ep.season,[]);sm.get(ep.season).push(ep);}
   item.seasons=Array.from(sm,([number,episodes])=>({number,episodes:episodes.sort((a,b)=>a.number-b.number)})).sort((a,b)=>a.number-b.number);
   return item.seasons.length?[item]:[];
@@ -983,15 +983,25 @@ function streamReason(r,url){
  if(/\.(?:mkv|avi|zip|mpd)$/i.test(new URL(url).pathname)||format(r,url)==='dash')return 'format';
  return '';
 }
-function mergeReasons(a={},b={}){const out={...a};for(const [k,v] of Object.entries(b))out[k]=(out[k]||0)+v;return out;}
+// Keep display-only metadata, never a restricted URL, token, or request header.
+function sourceUnavailable(row,reason){
+ const r=row||{}, clean=x=>str(x).replace(/https?:\/\/\S+|magnet:\S+/gi,'').replace(/[\s\u0000-\u001f]+/g,' ').trim();
+ const meta=clean([r.quality,r.title,r.name,r.label].map(x=>str(x)).join(' '));
+ const quality=meta.match(/\b(4k|2160p|1080p|720p|480p|360p|UHD|FHD|HD|SD)\b/i)?.[1]||'';
+ const hint=clean(r.audio||r.language);
+ const audio=/^(?:[a-z]{2,3}(?:-[a-z]{2})?|dublado|legendado|dual[ -]audio|original|portugu[eê]s|ingl[eê]s|espanhol)$/i.test(hint)?hint:'';
+ return {reason,quality,audio};
+}
 function streamKey(x){return [x.provider||'',x.url,x.quality||'',x.audio||'',x.label||'',JSON.stringify(x.subtitles||[])].join('|');}
-function streamsFrom(raws,base,provider,rejected={}){
- const items=[], reasons={...rejected};
+function streamsFrom(raws,base,provider,rejected=[]){
+ const items=[], reasons={}, unavailable=[];
+ function include(r){const reason=r.reason;reasons[reason]=(reasons[reason]||0)+1;unavailable.push({...r,provider});}
+ list(rejected).forEach(include);
  for(const x of list(raws)){
   const r=typeof x==='string'?{url:x}:x;
-  if(!r||typeof r!=='object'){reasons.address=(reasons.address||0)+1;continue;}
+  if(!r||typeof r!=='object'){include(sourceUnavailable(null,'address'));continue;}
   const url=webURL(r.url||r.playbackUrl||r.streamUrl,base), reason=streamReason(r,url);
-  if(reason){reasons[reason]=(reasons[reason]||0)+1;continue;}
+  if(reason){include(sourceUnavailable(r,reason));continue;}
   const tt=str(r.quality)||(str((str(r.title)+' '+str(r.name)).match(/\b(4k|2160p|1080p|720p|480p)\b/i)?.[1]));
   const tracks=list(r.subtitles).concat(list(r.tracks)).flatMap(t=>{
    if(!t||t.kind&&t.kind!=='subtitles'&&t.kind!=='captions')return [];
@@ -1001,7 +1011,7 @@ function streamsFrom(raws,base,provider,rejected={}){
    label:str(r.label||r.name||r.title).slice(0,120),subtitles:unique(tracks,x=>x.url+'|'+x.lang+'|'+x.label)});
  }
  const eligible=unique(items,streamKey), omitted=Object.values(reasons).reduce((a,n)=>a+n,0);
- return {items:eligible,omitted,reasons,returned:list(raws).length+Object.values(rejected).reduce((a,n)=>a+n,0),duplicates:items.length-eligible.length};
+ return {items:eligible,unavailable,omitted,reasons,returned:list(raws).length+list(rejected).length,duplicates:items.length-eligible.length};
 }
 function sameEpisode(item,arg){
  if(item?.type!=='series'||!positive(arg.episode)||arg.season==null)return null;
@@ -1019,7 +1029,7 @@ async function sources(arg){
   const url=item.type==='live'||Number(arg.episode)===2?demoHLS:demoMP4;
   return {items:[{id:item.id,provider:'Blender Foundation · CC BY 3.0',url,format:url===demoHLS?'hls':'video',quality:url===demoHLS?'Adaptativa':'MP4'}],errors:[]};
  }
- const result=await providers({},async cfg=>{
+ const result=await providers({refresh:!!arg.refresh},async cfg=>{
    let known=exactIDs(item,cfg.id,cfg,'stream'), target=known.item, metaError='';
    if(cfg.direct){
     if((!target||target.source!=='saimo')&&item.type!=='live'&&cfg.direct.vod){
@@ -1056,13 +1066,13 @@ async function sources(arg){
     else id='';
    }
    if(id&&allowResource(cfg,'stream',type)){
-    try{const r=await json(route(cfg,'stream',type,id),{},12000,!!arg.refresh);all=all.concat(list(r.streams),list(r.items));}
+    try{const r=await json(route(cfg,'stream',type,id),{},12000,!!arg.refresh);all=all.concat(list(r.streams),list(r.sources),list(r.items));}
     catch(e){return {...streamsFrom(all,cfg.uri,byId[cfg.id].name),error:providerIssue(e)};}
    }
    const rows=streamsFrom(all,cfg.uri,byId[cfg.id].name);
    return !id&&metaError?{...rows,error:metaError}:rows;
  });
- return {items:result.flatMap(r=>list(r.items)),errors:result.filter(r=>r.error).map(r=>({provider:r.provider,message:r.error})),
+ return {items:result.flatMap(r=>list(r.items)),unavailable:result.flatMap(r=>list(r.unavailable)),errors:result.filter(r=>r.error).map(r=>({provider:r.provider,message:r.error})),
    providers:Object.fromEntries(result.map(r=>[r.provider,{status:r.error?(r.items?.length?'partial':'error'):r.items?.length?'ok':r.omitted?'unsupported':'noMatch',
       omitted:r.omitted||0,reasons:r.reasons||{},returned:r.returned||0,compatible:r.items?.length||0,duplicates:r.duplicates||0}]))};
 }

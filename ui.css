@@ -117,3 +117,5 @@ button:focus-visible,input:focus-visible,select:focus-visible{
 .episode:hover .episode-play,.episode:focus .episode-play{opacity:1}
 .season-controls button:focus,.episode-list .episode:focus{outline:2px solid #ffe1d3;outline-offset:1px;border-color:#fff9;box-shadow:0 0 0 3px #fca68c7d,0 7px 25px #0007;transform:none}
 @media (max-width:760px){.season-controls .chip{font-size:.85rem}.episode-list .episode{flex-basis:clamp(202px,45%,340px)}}
+
+.source-heading{font-size:clamp(13px,1.3vw,21px);margin:.4em 0 0;color:#f4eeea}.source-unavailable{display:flex;align-items:baseline;flex-wrap:wrap;gap:.25em .8em;text-align:left;padding:.65em .85em;border-radius:10px;border:1px solid #fff2;background:#ffffff06;color:#d4ceca;font-size:clamp(13px,1.25vw,20px)}.source-unavailable small{flex:1 0 100%;color:#c4b9b1;font-size:.9em}

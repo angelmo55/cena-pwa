@@ -315,7 +315,7 @@ test('a Fênix card finds exact unwatched Saimo match and retains signed short-l
    if(u.pathname==='/stream/movie/tt929292.json')return {streams:[
     {url:'https://media.test/fenix.mp4',headers:{},behaviorHints:{proxyHeaders:{request:{},response:{}}}},
     {url:'https://media.test/player.mpd'}, {url:'http://media.test/plain.mp4'}, {infoHash:'synthetic'}, {externalUrl:'https://provider.test/player'},
-    {url:'https://media.test/restricted.mp4',behaviorHints:{proxyHeaders:{request:{Referer:'https://protected.test'}}}}
+    {url:'https://media.test/restricted.mp4',name:'Fonte 1080p',audio:'Dublado',behaviorHints:{proxyHeaders:{request:{Referer:'https://protected.test'}}}}
    ]};
   }
  },{...state({fenix:'https://fenix-feed.test/manifest.json'}),saimoRoots:{vod:'https://saimo-lists.test/vod/'}});
@@ -324,6 +324,11 @@ test('a Fênix card finds exact unwatched Saimo match and retains signed short-l
  assert.equal(r.providers.fenix.compatible,1);assert.equal(r.providers.fenix.omitted,5);
  assert.deepEqual(JSON.parse(JSON.stringify(r.providers.fenix.reasons)),{format:1,address:1,torrent:1,external:1,restricted:1});
  assert.deepEqual(Array.from(r.items.filter(x=>x.provider==='Saimo'),x=>x.audio),['Dublado','Legendado']);
+ assert.deepEqual(Array.from(r.unavailable.filter(x=>x.provider==='Saimo'), x=>[x.reason,x.audio]), [['address','Dublado'],['format','Legendado']]);
+ assert.equal(r.unavailable.filter(x=>x.provider==='Fênix Flix').length,5);
+ const restricted=r.unavailable.find(x=>x.reason==='restricted');
+ assert.equal(restricted.quality,'1080p');assert.equal(restricted.audio,'Dublado');
+ assert.doesNotMatch(JSON.stringify(r.unavailable),/https?:|magnet:|Referer|protected\.test|restricted\.mp4/);
  assert.ok(r.items.filter(x=>x.provider==='Saimo').every(x=>x.url==='https://media.test/movies/main.mp4?authorized=public-sample&format=mp4'));
  assert.ok(!calls.some(x=>new URL(x.uri).host==='media.test'),'media was never fetched for discovery');
  const wrong=await adapter.sources({item:{id:'tt929293',imdbId:'tt929293',type:'movie',source:'fenix',title:'A Casa',year:'1990',tmdbId:'999'}});
