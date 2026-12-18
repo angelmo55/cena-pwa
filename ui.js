@@ -865,7 +865,7 @@ function showSources(item,season,ep,origin,refresh){if(!item)return;returnFocus=
       function accepts(r){return selected==='Todas'||sourceName(r)===selected;}
       var playable=items.filter(accepts), notPlayable=unavailable.filter(accepts);
       if(playable.length)list.appendChild(el('h3','source-heading','Para testar na web'));
-      playable.forEach(function(r){var p=sourceProps(r), b=btn('source',null,function(){doPlay(item,r,season,ep);});b.setAttribute('aria-label',[sourceName(r)].concat(p).filter(Boolean).join(', '));var name=sourceName(r),label=textOnly(r.label);if(label&&!/https?:\/\//i.test(label)&&label!==name)name+=' · '+label;add(b,el('span','play'),el('span','provider',name),el('span','',p[0]||'—'),el('span','',p[1]||'—'));list.appendChild(b);});
+      playable.forEach(function(r){var p=sourceProps(r), b=btn('source',null,function(){doPlay(item,r,season,ep,items);});b.setAttribute('aria-label',[sourceName(r)].concat(p).filter(Boolean).join(', '));var name=sourceName(r),label=textOnly(r.label);if(label&&!/https?:\/\//i.test(label)&&label!==name)name+=' · '+label;add(b,el('span','play'),el('span','provider',name),el('span','',p[0]||'—'),el('span','',p[1]||'—'));list.appendChild(b);});
       if(notPlayable.length){
         list.appendChild(el('h3','source-heading','Não reproduzíveis na web'));
         var ranks=Object.create(null);
@@ -912,7 +912,8 @@ function launchNextSources(payload){
   }
   showSources(item,next.season,next.episode,origin&&origin.isConnected?origin:null);
 }
-function doPlay(item,r,s,e){lastSource={item:item,source:r,season:s,episode:e};var stored=Object.assign(compact(item),{resumeSeason:s,resumeEpisode:e&&episodeNum(e)});var args=Object.assign({},r,{id:r.id||item.id,itemId:item.id,item:stored,title:r.title||safeEpisodeTitle(item,s,e),season:s,episode:e&&episodeNum(e),progress:progress(item),playbackKey:playbackKey(item,s,e),positionMs:positions.get(playbackKey(item,s,e))||0,hasNextEpisode:!!nextEpisode(item,s,e),subtitle:e?episodeTitle(e):""});
+function doPlay(item,r,s,e,choices){lastSource={item:item,source:r,season:s,episode:e};var stored=Object.assign(compact(item),{resumeSeason:s,resumeEpisode:e&&episodeNum(e)});var args=Object.assign({},r,{id:r.id||item.id,itemId:item.id,item:stored,title:r.title||safeEpisodeTitle(item,s,e),season:s,episode:e&&episodeNum(e),progress:progress(item),playbackKey:playbackKey(item,s,e),positionMs:positions.get(playbackKey(item,s,e))||0,hasNextEpisode:!!nextEpisode(item,s,e),subtitle:e?episodeTitle(e):""});
+  if(!liveItem(item))args.sourceChoices=arr(choices);
   rpc('play',args).then(function(result){if(result&&(result.progress!==undefined||result.nextEpisode===true))window.CenaUI.playbackResult(result);if(result&&result.error)say(textOnly(result.error,'Não foi possível reproduzir esta fonte.'));},function(){say('Não foi possível reproduzir esta fonte. Tente outra opção.');});}
 var viewerColors=['linear-gradient(140deg,#a93060,#62379c)','linear-gradient(140deg,#13699f,#254c76)','linear-gradient(140deg,#137858,#225754)','linear-gradient(140deg,#ba541e,#8a2c32)','linear-gradient(140deg,#41409c,#252954)','linear-gradient(140deg,#966919,#765125)'];
 function viewerGlyph(name){return Array.from(textOnly(name,'?'))[0].toLocaleUpperCase('pt-BR');}

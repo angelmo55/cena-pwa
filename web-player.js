@@ -321,7 +321,9 @@ function load(s,index,option={}){
   s.loading=true;s.started=false;s.played=false;s.unavailable=false;
   s.panel.classList.remove('web-gate');
   const recovering=s.live&&(s.everPlayed||index>0||a.candidateRetry>0||option.mode);
-  toast(s,recovering?'Tentando recuperar a imagem…':'Carregando…');if(s.preview)liveStatus(s,recovering?'recovering':'loading');
+  s.play.disabled=false;
+  const switching=!s.live&&index>0;
+  toast(s,recovering?'Tentando recuperar a imagem…':switching?'Tentando a próxima fonte ('+(index+1)+' de '+s.sources.length+')…':'Carregando…');if(s.preview)liveStatus(s,recovering?'recovering':'loading');
   if(s.live&&!a.radio&&(source.audioOnly===true||/^(?:audio(?:\/|$)|radio$)/i.test(String(source.mimeType||source.format||'')))){
     fail(s,'noVideo');return;
   }
@@ -378,9 +380,13 @@ function fail(s,reason='startup',manual=false){
       }
     }
     if(now<s.recoveryBy&&s.index+1<s.sources.length){load(s,s.index+1);return;}
+  }else if(a&&!s.played&&!a.gated){
+    if(a.mode==='native'&&window.Hls?.isSupported()){load(s,s.index,{mode:'mse'});return;}
+    if(s.index+1<s.sources.length){load(s,s.index+1);return;}
   }
-  stopTransport(s);s.loading=false;s.started=false;s.played=false;s.unavailable=true;
-  const message=s.sawAudioOnly?noPicture:'A fonte não abriu. Confira a conexão ou escolha outra fonte compatível.';
+  const exhausted=!s.live&&!s.played&&s.sources.length>1&&s.index===s.sources.length-1;
+  stopTransport(s);s.loading=false;s.started=false;s.played=false;s.unavailable=true;s.play.disabled=true;
+  const message=s.sawAudioOnly?noPicture:exhausted?'Nenhuma das '+s.sources.length+' fontes testadas abriu. Toque em Fontes para escolher outra opção.':'A fonte não abriu. Confira a conexão ou escolha outra fonte compatível.';
   if(s.preview){liveStatus(s,'unavailable',message);if(!s.expanded)s.panel.hidden=true;}
   toast(s,message,true);showControls(s);
 }
@@ -442,7 +448,7 @@ function open(args,sources,preview){
   if(preview)position(s);else s.exit.focus({preventScroll:true});
   video.addEventListener('loadedmetadata',()=>{
     if(s!==active)return;
-    if(!s.live&&s.index===0){
+    if(!s.live){
       const stored=window.CenaWebStore&&window.CenaWebStore.positionFor?window.CenaWebStore.positionFor(args.playbackKey):0;
       const secs=(Number(args.positionMs)||Number(stored)||0)/1000;
       if(secs>0&&secs<video.duration*.98)try{video.currentTime=secs;}catch(_){}
@@ -473,9 +479,23 @@ function open(args,sources,preview){
   return s;
 }
 function normalize(source){
-  const url=mediaUrl(source&&source.url);
-  if(!url||source.drm||source.behaviorHints&&source.behaviorHints.proxyHeaders)return null;
+  const url=mediaUrl(source&&source.url), hints=source?.behaviorHints;
+  if(!url||url.includes('|')||source.drm||source.license||source.licenseUrl||
+     source.headers&&Object.keys(source.headers).length||hints?.proxyHeaders||hints?.notWebReady||
+     source.notWebReady||source.externalUrl||source.magnet||source.infoHash)return null;
   return Object.assign({},source,{url});
+}
+function playbackQueue(selected,choices){
+  const key=v=>String(v||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim().toLowerCase();
+  const provider=key(selected.provider), audio=key(selected.audio||selected.language), label=key(selected.label);
+  const queue=[selected], seen=new Set([selected.url]);
+  if(!provider)return queue;
+  for(const raw of Array.isArray(choices)?choices:[]){
+    const row=normalize(raw);if(!row||seen.has(row.url)||key(row.provider)!==provider)continue;
+    if(key(row.audio||row.language)!==audio||!audio&&(!label||key(row.label)!==label))continue;
+    seen.add(row.url);queue.push(row);if(queue.length>=4)break;
+  }
+  return queue;
 }
 async function request(method,args,resolve){
   args=args||{};
@@ -520,7 +540,10 @@ async function request(method,args,resolve){
         expand(s,true);load(s,0);return {ok:true};
       }
     }
-    open(args,[src],false);return {ok:true};
+    const queue=args.item?.type==='live'?[src]:playbackQueue(src,args.sourceChoices);
+    // Do not keep the resolver payload in playback state after selecting the queue.
+    const {sourceChoices,...playingArgs}=args;
+    open(playingArgs,queue,false);return {ok:true};
   }
   return {ok:false};
 }

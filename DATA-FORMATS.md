@@ -69,7 +69,9 @@ demonstração não é apresentada como programação oficial.
 
 MPEG-TS e DASH sem DRM usam bibliotecas de versão fixa, carregadas apenas quando
 necessárias. O navegador precisa suportar Media Source Extensions (MSE) e o codec
-do vídeo. Quando uma fonte de TV não abre, o player pode tentar outra fonte da lista.
+do vídeo. Quando uma fonte não abre, o player pode tentar outra fonte da lista.
+Em filmes e episódios, tenta até quatro fontes diretas da mesma faixa de idioma e
+do mesmo provedor; outras opções continuam disponíveis em **Fontes**.
 
 Não são compatíveis: endereços TXT não autorizados ou bloqueados no navegador, torrent/magnet, fontes que exigem
 cabeçalhos secretos do APK, DRM ou redirecionamentos em pedidos do catálogo. Se
