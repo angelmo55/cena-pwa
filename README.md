@@ -26,3 +26,11 @@ A tela de configuração consegue testar a resposta do catálogo antes de salvar
 O perfil Saimo também pode importar arquivos autorizados Saimo e M3U neste
 navegador, incluindo EPG local; não é uma integração com o proxy protegido do
 Saimo. Consulte [DATA-FORMATS.md](DATA-FORMATS.md) para o formato e os limites.
+
+### TV ao vivo no navegador
+
+O mesmo vídeo é usado na prévia e na tela cheia. Se o navegador não liberar
+tela cheia nativa, o player ocupa a tela disponível sem esticar a imagem.
+O Cena tenta uma variante HLS ou uma fonte alternativa publicada quando uma
+transmissão de TV tem som, mas não entrega imagem decodificável. A reprodução
+depende de uma variante compatível; rádio identificado continua só com áudio.

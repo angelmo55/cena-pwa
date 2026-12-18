@@ -303,6 +303,7 @@ function parseSaimoFiles(files){
  const filesByName=new Map(files.map(f=>[f.name.toLowerCase(),clean(f.text)]));
  const id=saimoId;
  const years=t=>str(t).match(/\((\d{4})\)\s*$/)?.[1]||'';
+ const radioGroup=t=>/^(?:radio(?:s| fm| am)?|audio|audio only|musica e radios)$/i.test(fold(t));
  const titleFold=t=>fold(str(t)).replace(/\s+(?:f?hd|4k|sd)\s*$/i,'').trim();
  const channels=new Map(), all=new Map(), bases=new Map(), hints=new Map(), epg={};
  let skipped=0;
@@ -318,7 +319,8 @@ function parseSaimoFiles(files){
  function append(target,variants){const known=new Set(target.map(x=>x.url));variants.forEach(x=>{if(x&&!known.has(x.url)){target.push(x);known.add(x.url);}});}
  function channel(raw){
   const name=str(raw.title).slice(0,160);if(!name||!raw.streams.length)return;
-  const key=titleFold(name), item=channels.get(key)||{id:id('live',key),type:'live',title:name,group:str(raw.group)||'Outros canais',logo:webURL(str(raw.logo)),epgId:str(raw.epgId),streams:[]};
+  const key=titleFold(name), item=channels.get(key)||{id:id('live',key),type:'live',title:name,group:str(raw.group)||'Outros canais',audioOnly:raw.audioOnly===true||radioGroup(raw.group),logo:webURL(str(raw.logo)),epgId:str(raw.epgId),streams:[]};
+  if(raw.audioOnly===true)item.audioOnly=true;
   if(!item.logo)item.logo=webURL(str(raw.logo));
   if(!item.epgId)item.epgId=str(raw.epgId);
   append(item.streams,raw.streams);channels.set(key,item);
@@ -350,7 +352,7 @@ function parseSaimoFiles(files){
       for(let i=0;i<line.length;i++){if(line[i]==='"')quoted=!quoted;else if(line[i]===','&&!quoted){csv=i;break;}}
       if(csv<0) {row=null;continue;}
       const attrs=Object.fromEntries([...line.slice(0,csv).matchAll(/([\w-]+)\s*=\s*"([^"]*)"/g)].map(m=>[m[1].toLowerCase(),m[2]]));
-      row={title:line.slice(csv+1).trim()||attrs['tvg-name'],group:attrs['group-title'],logo:attrs['tvg-logo'],epgId:attrs['tvg-id'],blocked:Object.keys(attrs).some(k=>/license|drm|http-(referer|user-agent)/i.test(k))};
+      row={title:line.slice(csv+1).trim()||attrs['tvg-name'],group:attrs['group-title'],logo:attrs['tvg-logo'],epgId:attrs['tvg-id'],audioOnly:/^(?:1|true|yes|sim)$/i.test(attrs.radio||attrs['tvg-radio']||''),blocked:Object.keys(attrs).some(k=>/license|drm|http-(referer|user-agent)/i.test(k))};
     }else if(row&&/^#EXTGRP:/i.test(line))row.group=line.split(':').slice(1).join(':').trim();
     else if(row&&/^#(?:EXTVLCOPT|KODIPROP|EXTHTTP):/i.test(line))row.blocked=true;
     else if(row&&line[0]!=='#'){
@@ -504,7 +506,7 @@ function normalizeEpisode(raw,season,base){
 function normalize(raw,src,defaultType,base){
  if(!raw||typeof raw!=='object')return null;
  const typ=str(raw.type,defaultType||'movie').toLowerCase();
- const type=/^(live|channel|tv)$/.test(typ)?'live':/^(series|show|tvshow)$/.test(typ)?'series':typ==='movie'?'movie':'';
+ const type=/^(live|channel|tv|radio)$/.test(typ)?'live':/^(series|show|tvshow)$/.test(typ)?'series':typ==='movie'?'movie':'';
  const id=str(String(raw.id??raw.channelId??raw.imdbId??'')), title=str(raw.title)||str(raw.name);
  if(!type||!id||!title||id.length>160||title.length>250)return null;
  const imdbId=str(raw.imdbId||raw.imdb_id||raw.ids?.imdb||(/^tt\d+$/.test(id)?id:'')), tmdbId=str(String(raw.tmdbId??raw.tmdb_id??raw.ids?.tmdb??''));
@@ -521,7 +523,7 @@ function normalize(raw,src,defaultType,base){
  return {id:type==='live'?src+':'+id:id,type,source:src,title,originalTitle:str(raw.originalTitle),year:String(raw.year||raw.releaseInfo||raw.releaseDate||'').match(/\d{4}/)?.[0]||'',imdbId,tmdbId,
  poster:webURL(raw.poster||raw.posterUrl||raw.thumbnail,base), backdrop:webURL(raw.backdrop||raw.background||raw.backdropUrl,base),logo:webURL(raw.logo||raw.icon,base),synopsis:str(raw.synopsis||raw.description||raw.overview).slice(0,6000),
  genres,cast,trailerYouTubeId:trailers[0],trailerYouTubeIds:[...new Set(trailers)].slice(0,8),trailerUrl:webURL(raw.trailerUrl,base),seasonCount:seasons.length||num(raw.seasonCount),seasons,
- group:str(raw.group||raw.category,'Outros canais'),_raw:raw,_base:base,_sourceId:id};
+ group:str(raw.group||raw.category,'Outros canais'),audioOnly:type==='live'&&(typ==='radio'||raw.audioOnly===true||raw.isRadio===true||/^(?:radios?|audio)$/.test(fold(raw.group||raw.category))),_raw:raw,_base:base,_sourceId:id};
 }
 function expose(item){const {_raw,_base,_sourceId,...out}=item;
  if(out.seasons)out.seasons=out.seasons.map(s=>({...s,episodes:list(s.episodes).map(({_raw,...e})=>e)}));
@@ -931,6 +933,7 @@ function format(raw,uri){
  const hint=str(raw.contentType||raw.mimeType||raw.format).toLowerCase(), path=new URL(uri).pathname;
  if(/mpegurl|m3u8|hls/.test(hint)||/\.m3u8$/i.test(path))return 'hls';
  if(/\.mpd$/i.test(path)||/dash/.test(hint))return 'dash';
+ if(/^audio(?:\/|$)/.test(hint)||/\.(?:mp3|aac|m4a|opus|oga|ogg|flac|wav)$/i.test(path))return 'audio';
  return hint||'video';
 }
 function streamsFrom(raws,base,provider){
@@ -946,7 +949,7 @@ function streamsFrom(raws,base,provider){
    if(!t||t.kind&&t.kind!=='subtitles'&&t.kind!=='captions')return [];
    const u=webURL(t.url||t.src,base);return u?[{url:u,lang:str(t.lang||t.srclang,'pt-BR'),label:str(t.label||t.name||t.lang,'Legenda')}]:[];
   });
-  items.push({id:str(r.id),url,format:format(r,url),provider,quality:tt,audio:str(r.audio||r.language),subtitles:tracks});
+  items.push({id:str(r.id),url,format:format(r,url),audioOnly:r.audioOnly===true||r.isRadio===true,provider,quality:tt,audio:str(r.audio||r.language),subtitles:tracks});
  }
  return {items:unique(items,x=>x.provider+'|'+x.url),omitted};
 }
