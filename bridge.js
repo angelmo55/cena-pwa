@@ -991,10 +991,13 @@ function suppliedHeaders(v){
  if(typeof v!=='object')return true;
  return Object.values(v).some(x=>typeof x==='object'?suppliedHeaders(x):x!=null&&String(x)!=='');
 }
-function streamReason(r,url){
+function streamReason(r,url,provider){
  const raw=r.url||r.playbackUrl||r.streamUrl, hd=r.behaviorHints||{};
  if(r.infoHash||r.magnet||/^magnet:/i.test(str(raw))||/\.torrent(?:$|[?#])/i.test(str(raw)))return 'torrent';
- if(r.drm||r.license||r.licenseUrl||r.headers&&suppliedHeaders(r.headers)||suppliedHeaders(hd.proxyHeaders)||hd.notWebReady||r.notWebReady)return 'restricted';
+ if(r.drm||r.license||r.licenseUrl||r.headers&&suppliedHeaders(r.headers)||suppliedHeaders(hd.proxyHeaders))return 'restricted';
+ // notWebReady is a format/transport hint, not evidence of required authorization.
+ // For Fênix direct HTTPS candidates, let the browser check playback without a proxy.
+ if((hd.notWebReady||r.notWebReady)&&(provider!==byId.fenix.name||list(hd.countryWhitelist).length||list(r.countryWhitelist).length))return 'restricted';
  if(r.externalUrl||r.ytId&&!raw)return 'external';
  if(!url||url.includes('|'))return 'address';
  if(/\.(?:mkv|avi|zip)$/i.test(new URL(url).pathname))return 'format';
@@ -1017,7 +1020,7 @@ function streamsFrom(raws,base,provider,rejected=[]){
  for(const x of list(raws)){
   const r=typeof x==='string'?{url:x}:x;
   if(!r||typeof r!=='object'){include(sourceUnavailable(null,'address'));continue;}
-  const url=webURL(r.url||r.playbackUrl||r.streamUrl,base), reason=streamReason(r,url);
+  const url=webURL(r.url||r.playbackUrl||r.streamUrl,base), reason=streamReason(r,url,provider);
   if(reason){include(sourceUnavailable(r,reason));continue;}
   const tt=str(r.quality)||(str((str(r.title)+' '+str(r.name)).match(/\b(4k|2160p|1080p|720p|480p)\b/i)?.[1]));
   const tracks=list(r.subtitles).concat(list(r.tracks)).flatMap(t=>{

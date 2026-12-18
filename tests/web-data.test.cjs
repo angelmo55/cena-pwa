@@ -392,3 +392,22 @@ test('TS and clear DASH survive source selection without weakening protection or
  assert.deepEqual(Array.from(r.items,x=>x.format),['mpegts','dash']);
  assert.deepEqual(Array.from(r.unavailable,x=>x.reason),['restricted','address']);
 });
+
+test('Fênix offers direct HTTPS sources flagged notWebReady without relaxing access checks',async()=>{
+ const {adapter,calls}=instance(u=>{
+   if(u.host!=='fenix-feed.test')return;
+   if(u.pathname.endsWith('manifest.json'))return {resources:[{name:'stream',types:['series'],idPrefixes:['tt']}],types:['series']};
+   if(decodeURIComponent(u.pathname)==='/stream/series/tt929292:1:1.json')return {streams:[
+     {url:'https://media.test/public-direct',behaviorHints:{notWebReady:true,noProxy:true}},
+     {url:'https://media.test/header',behaviorHints:{notWebReady:true,proxyHeaders:{request:{Authorization:'fixture'}}}},
+     {url:'https://media.test/drm',drm:true,behaviorHints:{notWebReady:true}},
+     {url:'https://media.test/geo',behaviorHints:{notWebReady:true,countryWhitelist:['BR']}},
+     {url:'http://media.test/insecure',behaviorHints:{notWebReady:true}}
+   ]};
+ },state({fenix:'https://fenix-feed.test/manifest.json'}));
+ const result=await adapter.sources({item:{id:'tt929292',imdbId:'tt929292',type:'series',source:'fenix',title:'Fixture'},season:1,episode:1});
+ assert.deepEqual(Array.from(result.items,x=>x.url),['https://media.test/public-direct']);
+ assert.equal(result.items[0].format,'video');
+ assert.equal(result.providers.fenix.omitted,4);
+ assert.ok(!calls.some(x=>new URL(x.uri).host==='media.test'));
+});
