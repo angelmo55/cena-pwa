@@ -14,7 +14,7 @@ function btn(c,t,f){var n=el('button',c,t);n.type='button';if(f)n.addEventListen
 function textOnly(v,f){return typeof v==='string' && v.trim()?v.trim():f||'';}
 function compact(item){
   return {id:item.id,type:item.type,title:item.title,source:item.source,year:item.year,poster:poster(item),backdrop:scenic(item),logo:item.logo,tmdbPoster:item.tmdbPoster,tmdbBackdrop:item.tmdbBackdrop,tmdbLogo:item.tmdbLogo,
-    imdbId:item.imdbId,tmdbId:item.tmdbId,originalTitle:item.originalTitle,ids:item.ids,synopsis:textOnly(item.synopsis).slice(0,2200),genres:arr(item.genres).slice(0,12),
+    metadataOnly:item.metadataOnly===true,imdbId:item.imdbId,tmdbId:item.tmdbId,originalTitle:item.originalTitle,ids:item.ids,synopsis:textOnly(item.synopsis).slice(0,2200),genres:arr(item.genres).slice(0,12),
     trailerYouTubeId:item.trailerYouTubeId,trailerYouTubeIds:arr(item.trailerYouTubeIds).slice(0,10),trailerUrl:item.trailerUrl,seasonCount:item.seasonCount||arr(item.seasons).length,
     cast:arr(item.cast).slice(0,12).map(function(p){return {name:p.name,role:p.role||p.character,photo:p.photo||p.image||p.headshot,photoBackup:p.photoBackup};}),
     resumeSeason:item.resumeSeason,resumeEpisode:item.resumeEpisode};
@@ -189,7 +189,9 @@ function updateFavorite(item,button){if(!button)return;button.textContent=isFavo
 function playBtn(label,cb){var n=btn('btn primary',null,cb);add(n,el('span','play'),document.createTextNode(label));return n;}
 function titleArt(item){if(safeURL(item.logo)||safeURL(item.tmdbLogo)){var holder=el('h1');var logo=image(holder,[item.tmdbLogo,item.logo],'title-logo');logo.alt=item.title||'';logo.addEventListener('artfailure',function(){holder.textContent=item.title||'';},{once:true});return holder;}return el('h1','',item.title||'Sem título');}
 function itemTile(item){item=withArt(item);var b=btn('tile',null,function(){openDetail(item,b);});b.dataset.itemKey=key(item);b.setAttribute('aria-label',item.title||'Abrir título');var art=el('div','tile-img');add(art,el('span','art-glyph','◈'));var pic=image(art,[item.tmdbBackdrop,scenic(item),item.tmdbPoster,poster(item)]);if(pic)pic.addEventListener('load',function(){art.classList.add('has-art');},{once:true});
-  var p=progress(item);if(p>0&&p<100){var track=el('span','progress'), bar=el('i');bar.style.width=p+'%';add(art,add(track,bar));}add(b,art,el('span','tile-label',item.title||'Sem título'));return b;}
+  var p=progress(item);if(p>0&&p<100){var track=el('span','progress'), bar=el('i');bar.style.width=p+'%';add(art,add(track,bar));}add(b,art,el('span','tile-label',item.title||'Sem título'));
+  if(item.metadataOnly){b.setAttribute('aria-label',(item.title||'Título')+' · Fonte não verificada');add(b,el('small','badge','Fonte não verificada'));}
+  return b;}
 function rowShelf(title,items,more){items=arr(items);if(!items.length)return null;var shelf=el('section','shelf'), heading=el('div','shelf-title'), row=el('div','row');add(heading,el('h2','',title));if(more)add(heading,btn('shelf-more','Ver mais ›',more));items.forEach(function(item){row.appendChild(itemTile(item));});return add(shelf,heading,row);}
 function syncNav(){document.body.dataset.page=ui.page;mast.querySelectorAll('nav button').forEach(function(b){if(b.dataset.go===ui.page)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');});}
 function homeSections(data){var sections=arr(data&&data.sections);if(!sections.length&&data){
@@ -324,7 +326,8 @@ function showCatalog(page,{title,items,source,shelf}={}){
     if(fenix){
       arr(fenix.exposedShelves).forEach(function(row){if(row&&row.title&&row.key&&!shelves.has(row.key))shelves.set(row.key,row);});
       if(provider==='fenix'&&!shelfId&&shelfStrip.children.length!==shelves.size+1)drawShelves();
-      if(fenix.status==='ok'||fenix.status==='partial')legs.push('Fênix Flix: '+(page==='search'&&ui.query?'resultados da busca':'coleções publicadas'));
+      if(fenix.metadataOnly)legs.push('Busca no índice Cinemeta · reprodução depende de uma fonte do Fênix Flix');
+      else if(fenix.status==='ok'||fenix.status==='partial')legs.push('Fênix Flix: '+(page==='search'&&ui.query?'resultados da busca':'coleções publicadas'));
     }
     coverage.textContent=[count.toLocaleString('pt-BR')+' exibidos'].concat(legs).join(' · ');
     if(data&&data.notice)coverage.title=data.notice;

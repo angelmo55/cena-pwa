@@ -62,7 +62,7 @@ array `epg` no canal ou um `epgUrl` HTTPS para um array `items`/`programs`, com
 datas ISO 8601 ou timestamps Unix (segundos/milissegundos). Programação de
 demonstração não é apresentada como programação oficial.
 
-Não são compatíveis: endereços de exportação TXT nativa, torrent/magnet, fontes que exigem
+Não são compatíveis: endereços TXT não autorizados ou bloqueados no navegador, torrent/magnet, fontes que exigem
 cabeçalhos secretos do APK, DRM ou redirecionamentos em pedidos do catálogo. Se
 um serviço não libera CORS para a página, use um formato web fornecido pelo
 proprietário da fonte; não tente publicar chaves ou links de conta.
@@ -98,3 +98,25 @@ resposta do catálogo ou do manifesto e, se disponível, uma primeira página.
 Ele não garante que todos os vídeos do catálogo reproduzam no navegador.
 
 Referência de interoperabilidade: [documentação oficial do formato Saimo](https://saimo-tv.com.br/formato).
+
+## Pastas Saimo publicadas com CORS (acesso direto)
+
+Em **Perfis → Configurações → Saimo → Conectar pastas Saimo**, informe a pasta
+HTTPS de canais, a de filmes e séries ou ambas. Use um endereço autorizado
+que termine em / e não tenha parâmetros. O Cena verifica catalogo.txt nos
+canais e indice.txt no VOD no próprio navegador antes de substituir suas
+configurações. Se houver HTTP 403, erro de CORS ou formato inválido, nada é
+salvo. Não há proxy, servidor padrão, autenticação externa ou cabeçalhos
+de outro aplicativo.
+
+Usa os nomes exatos do formato oficial: destaques, índice de busca, fichas,
+fatias por letra, arquivos de canais e EPG opcional. Para tocar uma série,
+lê somente seu pedaço de episódios. O catálogo inclui o que a lista fornece
+e o navegador consegue abrir; fontes que exigem DRM, cabeçalhos privados
+ou bloqueiam o acesso continuam incompatíveis. Os endereços ficam salvos
+neste navegador. Nenhum deles é adicionado ao repositório.
+
+
+### Índice de busca para perfis Fênix sem catálogo
+
+Se um manifesto Fênix autorizado responde e anuncia fontes IMDb sem catálogo próprio para o tipo, a busca de texto usa o índice público [Cinemeta](https://github.com/Stremio/stremio-cinemeta) para encontrar fichas e episódios. O índice não é fonte de vídeo. Cena consulta o manifesto configurado pelo usuário apenas para obter fontes e identifica títulos sem reprodução verificada. Não usa esse índice quando a conexão Fênix falha.

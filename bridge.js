@@ -5,6 +5,7 @@ const boxes=[{id:'saimo',name:'Saimo'},{id:'fenix',name:'Fênix Flix'}];
 const byId=Object.fromEntries(boxes.map(x=>[x.id,x]));
 const img='https://image.tmdb.org/t/p/';
 const api='https://api.themoviedb.org/3/';
+const cinemeta='https://v3-cinemeta.strem.io/manifest.json';
 const asset=name=>new URL(name,document.baseURI).href;
 const demoMP4='https://media.w3.org/2010/05/sintel/trailer.mp4';
 const demoHLS='https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8';
@@ -67,16 +68,201 @@ async function json(url,opts={},ttl=45000,refresh=false){
   network.set(key,{job,expires:Date.now()+ttl});return job;
 }
 function explain(e){return /^HTTP \d{3}$/.test(e?.message)?e.message:e?.message?.startsWith('Arquivo acima')?e.message:'Sem acesso pelo navegador. Confira o endereço e se o provedor permite CORS.';}
+/* Direct access to a publisher's explicitly configured Saimo directories. The browser enforces CORS. */
+function saimoId(kind,key){
+ let a=2166136261,b=0x811c9dc5;
+ for(let i=0;i<key.length;i++){const c=key.charCodeAt(i);a=Math.imul(a^c,16777619);b=Math.imul(b^c,1597334677);}
+ return 'local-saimo-'+kind+'-'+(a>>>0).toString(36)+(b>>>0).toString(36);
+}
+function saimoRoot(value){
+ const u=webURL(str(value));
+ if(!u)return '';
+ const p=new URL(u);
+ if(p.search||p.hash||!p.pathname.endsWith('/'))return '';
+ return p.href;
+}
+function saimoLines(t){return String(t||'').replace(/^\uFEFF/,'').split(/\r?\n/).filter(Boolean);}
+function saimoKey(kind,title,year){
+ const y=str(year)||str(title).match(/\((\d{4})\)\s*$/)?.[1]||'';
+ return kind+':'+fold(str(title).replace(/\s+\(\d{4}\)\s*$/,''))+':'+y;
+}
+function saimoLetter(title){return fold(title).slice(0,1).toUpperCase().match(/^[A-Z]$/)?.[0]||'#';}
+function saimoPath(kind,letter,chunk){
+ if(!/^[A-Z#]$/.test(letter))throw Error('Índice Saimo incompatível.');
+ const file=(kind==='movie'?'filmes-':'series-')+letter;
+ if(chunk!=null&&!/^\d{1,4}$/.test(String(chunk)))throw Error('Índice Saimo incompatível.');
+ return file+(chunk==null?'':'-'+chunk)+'.txt';
+}
+function saimoText(root,name,refresh=false){
+ const allowed=/^(?:catalogo|canais|guia|indice|busca|destaques|fichas)\.txt$|^epg(?:-leve)?\.json$|^(?:filmes|series)-[A-Z#](?:-\d{1,4})?\.txt$/;
+ if(!saimoRoot(root)||!allowed.test(name))return Promise.reject(Error('Endereço Saimo inválido.'));
+ const uri=new URL(encodeURIComponent(name),root).href, key='saimo-txt:'+uri, old=network.get(key);
+ if(!refresh&&old&&Date.now()<old.expires)return old.job;
+ if(network.size>=600)network.delete(network.keys().next().value);
+ const ctrl=new AbortController(),timer=setTimeout(()=>ctrl.abort(),8500);
+ const job=fetch(uri,{credentials:'omit',redirect:'error',referrerPolicy:'no-referrer',signal:ctrl.signal}).then(async r=>{
+  if(!r.ok)throw Error('HTTP '+r.status);
+  const length=Number(r.headers?.get('content-length'))||0;
+  if(length>16000000)throw Error('Arquivo acima do limite da versão web.');
+  const content=await r.text();
+  if(content.length>16000000)throw Error('Arquivo acima do limite da versão web.');
+  if(/^\s*(?:<!DOCTYPE html|<html)/i.test(content))throw Error('A resposta não é uma lista Saimo.');
+  return content;
+ }).catch(e=>{if(network.get(key)?.job===job){if(e.message==='HTTP 404')network.get(key).expires=Date.now()+45000;else network.delete(key);}throw e;}).finally(()=>clearTimeout(timer));
+ network.set(key,{job,expires:Date.now()+120000});return job;
+}
+const saimoOptional=(root,name,refresh)=>saimoText(root,name,refresh).catch(()=>null);
+function parseSaimoIndex(txt){
+ const rows=saimoLines(txt).flatMap(line=>{
+  const [letter,m,s]=line.split('\t');
+  return /^[A-Z#]$/.test(letter)&&/^\d+$/.test(m||'')&&/^\d+$/.test(s||'')?[{letter,m:+m,s:+s}]:[];
+ });
+ if(!rows.some(r=>r.m||r.s))throw Error('O indice.txt não informa filmes ou séries.');
+ return unique(rows,x=>x.letter);
+}
+async function validateSaimoRoots(roots){
+ if(!roots?.live&&!roots?.vod)throw Error('Informe ao menos uma pasta HTTPS do formato Saimo.');
+ if(roots.live&&!saimoRoot(roots.live)||roots.vod&&!saimoRoot(roots.vod))throw Error('Informe pastas HTTPS terminadas em /, sem parâmetros.');
+ const all=await Promise.all([
+  roots.live?saimoText(roots.live,'catalogo.txt',true).then(text=>parseSaimoFiles([{name:'catalogo.txt',text}]).counts.channels):0,
+  roots.vod?saimoText(roots.vod,'indice.txt',true).then(parseSaimoIndex):[]
+ ]);
+ return {channels:all[0],letters:all[1].length,advertised:all[1].reduce((a,r)=>a+r.m+r.s,0)};
+}
+async function saimoLive(cfg,withGuide=false,refresh=false){
+ const root=cfg.direct.live;if(!root)return {channels:[],epg:{}};
+ const catalog=await saimoText(root,'catalogo.txt',refresh);
+ const extra=await saimoOptional(root,'canais.txt',refresh);
+ const files=[{name:'catalogo.txt',text:catalog}];
+ if(extra)files.push({name:'canais.txt',text:extra});
+ if(withGuide){
+  const [guide,epg]=await Promise.all([saimoOptional(root,'guia.txt'),saimoOptional(root,'epg.json').then(x=>x||saimoOptional(root,'epg-leve.json'))]);
+  if(epg)files.push({name:'epg.json',text:epg});if(guide)files.push({name:'guia.txt',text:guide});
+ }
+ return parseSaimoFiles(files).data;
+}
+function saimoTitle(kind,full,year,letter,chunk){
+ const title=str(full).replace(/\s+\(\d{4}\)\s*$/,'');
+ const y=/^\d{4}$/.test(str(year))?str(year):str(full).match(/\((\d{4})\)\s*$/)?.[1]||'';
+ return title?{id:saimoId(kind,saimoKey(kind,full,y)),type:kind,title,year:y,_letter:letter,_full:full,_chunk:chunk}:null;
+}
+function saimoMeta(t,kind,letter){
+ return saimoLines(t).flatMap(raw=>{
+  if(raw.startsWith('#'))return [];
+  const [title,a,b,d]=raw.split('\t');
+  if(!a&&kind==='movie'||kind==='series'&&(!/^\d{1,4}$/.test(b||'')||d===undefined))return [];
+  const y=saimoTitle(kind,title,kind==='series'?a:'',letter,kind==='series'?b:undefined);
+  return y?[y]:[];
+ });
+}
+function saimoCovers(t){
+ let base='';const map=new Map();
+ for(const row of saimoLines(t)){
+  if(/^capa:/i.test(row)){base=webURL(str(row.slice(5)));continue;}
+  const [v,full,tmdbId,path,gen]=row.split('\t');
+  if(!/^[fs]$/.test(v)||!full)continue;
+  const poster=webURL(path)||(base&&path?.startsWith('/')?webURL(base.replace(/\/$/,'')+path):'');
+  map.set(v+'|'+fold(full),{poster,tmdbId:/^\d+$/.test(tmdbId||'')?tmdbId:'',genres:str(gen).split(',').map(x=>x.trim()).filter(Boolean)});
+ }
+ return map;
+}
+function saimoRow(x,cover,root){
+ const v=x.type==='movie'?'f':'s', c=cover.get(v+'|'+fold(x._full))||cover.get(v+'|'+fold(x.title))||{};
+ return normalize({...x,...c,poster:c.poster||x.poster},'saimo',x.type,root);
+}
+async function saimoBrowse(cfg,arg,phase,page){
+ const root=cfg.direct.vod, empty={sections:[],errors:[],offsets:{},shelves:[],total:0};
+ if(!root)return empty;
+ const refresh=!!arg.refresh;
+ const index=await saimoText(root,'indice.txt',refresh).then(parseSaimoIndex);
+ const cover=await saimoOptional(root,'fichas.txt',refresh).then(saimoCovers);
+ const kinds=['movie','series'].filter(k=>!arg.type||k===arg.type);
+ const targets=index.flatMap(row=>kinds.filter(k=>k==='movie'?row.m>0:row.s>0).map(kind=>({kind,letter:row.letter})));
+ const knownLetters=new Set(index.map(x=>x.letter));
+ const fn=x=>x&&kinds.includes(x.type)&&matches(x,arg);
+ let table=[],more=false,fullCount=false,errors=[];
+ if(phase==='home'){
+   let artBase='',featuredTitle='Destaques · Saimo';
+   const rows=saimoLines(await saimoOptional(root,'destaques.txt',refresh)).flatMap(row=>{
+    if(/^capa:/i.test(row)){artBase=webURL(str(row.slice(5)));return [];}
+    if(/^fila\t/i.test(row)){if(featuredTitle==='Destaques · Saimo')featuredTitle=str(row.split('\t')[1])||featuredTitle;return [];}
+    const [v,full,letter,year,path]=row.split('\t');
+    if(!/^[fs]$/.test(v)||!knownLetters.has(letter))return [];
+    const base=saimoTitle(v==='f'?'movie':'series',full,year,letter);
+    if(!base)return [];
+    base.poster=webURL(path)||(artBase&&path?.startsWith('/')?webURL(artBase.replace(/\/$/,'')+path):'');
+    return [saimoRow(base,cover,root)];
+   });
+   if(rows.length)return {...empty,sections:[{key:'saimo:txt:featured',title:featuredTitle,items:rows.filter(fn).slice(0,20).map(remember)}]};
+   const firsts=kinds.map(k=>targets.find(x=>x.kind===k)).filter(Boolean);
+   const out=await Promise.allSettled(firsts.map(x=>saimoText(root,saimoPath(x.kind,x.letter),refresh).then(t=>saimoMeta(t,x.kind,x.letter).slice(0,12).map(r=>saimoRow(r,cover,root)))));
+   return {...empty,sections:out.flatMap((r,i)=>r.status==='fulfilled'&&r.value.length?[{key:'saimo:txt:'+firsts[i].kind,title:firsts[i].kind==='movie'?'Filmes · Saimo':'Séries · Saimo',items:r.value.filter(fn).map(remember)}]:[]),errors:out.flatMap(r=>r.status==='rejected'?[providerIssue(r.reason)]:[])};
+ }
+ const at=(page-1)*60;
+ const searchRows=await saimoOptional(root,'busca.txt',refresh);
+ if(searchRows){
+  table=saimoLines(searchRows).flatMap(row=>{
+   const [full,v,letter,y]=row.split('\t');
+   if(!/^[fs]$/.test(v)||!knownLetters.has(letter))return [];
+   const x=saimoTitle(v==='f'?'movie':'series',full,y,letter);
+   if(!x||!kinds.includes(x.type)||arg.query&&!fold(x.title).includes(fold(arg.query)))return [];
+   return [saimoRow(x,cover,root)];
+  }).filter(fn);
+  const advertised=index.reduce((n,r)=>n+(kinds.includes('movie')?r.m:0)+(kinds.includes('series')?r.s:0),0);
+  if(!arg.query&&!arg.genre&&unique(table,stable).length<advertised)errors.push('O índice de busca não inclui todos os títulos anunciados.');
+  fullCount=!errors.length;
+ }else{
+  for(let i=0;i<targets.length;i+=6){
+   const group=targets.slice(i,i+6), batch=await Promise.allSettled(group.map(x=>saimoText(root,saimoPath(x.kind,x.letter),refresh).then(t=>saimoMeta(t,x.kind,x.letter))));
+   for(const result of batch){
+    if(result.status==='rejected'){errors.push(providerIssue(result.reason));continue;}
+    for(const r of result.value){
+     if(arg.query&&!fold(r.title).includes(fold(arg.query)))continue;
+     const x=saimoRow(r,cover,root);if(fn(x))table.push(x);
+    }
+   }
+   if(table.length>at+60){more=i+6<targets.length;break;}
+   fullCount=i+6>=targets.length;
+  }
+ }
+ const all=unique(table,stable);
+ return {...empty,total:all.length,complete:fullCount&&!errors.length,errors,offsets:all.length>at+60||more?{'saimo:txt':true}:{},
+  sections:[{key:'saimo:txt',title:'Saimo',items:all.slice(at,at+60).map(remember)}]};
+}
+async function saimoLoadDetails(cfg,item){
+ const root=cfg.direct.vod;
+ if(!root||item.source!=='saimo'||!/^local-saimo-(?:movie|series)-/.test(item.id||''))return item;
+ if(item._raw?.streams?.length||item.seasons?.some(x=>x.episodes?.length))return item;
+ const letter=item._raw?._letter||saimoLetter(item.title);
+ const file=saimoPath(item.type,letter);
+ const [txt,ind]=await Promise.all([saimoText(root,file),saimoText(root,'indice.txt')]);
+ const matched=saimoMeta(txt,item.type,letter).find(x=>x.id===item.id);
+ if(!matched)return item;
+ let files=[{name:'indice.txt',text:ind}];
+ if(item.type==='movie'){
+   const row=saimoLines(txt).filter(r=>{const [t]=r.split('\t');return t===matched._full;}).join('\n');
+   files.push({name:file,text:row});
+ }else{
+   const episodeFile=saimoPath('series',letter,matched._chunk), episodeText=await saimoText(root,episodeFile);
+   const rows=[];let inBlock=false;
+   for(const line of saimoLines(episodeText)){
+    if(line.startsWith('@')){const [full,year]=line.slice(1).split('\t');inBlock=saimoKey('series',full,year)===saimoKey('series',matched._full,matched.year);}
+    if(inBlock)rows.push(line);
+   }
+   if(!rows.length)return item;
+   files.push({name:file,text:[matched._full,matched.year,matched._chunk,'1'].join('\t')},{name:episodeFile,text:rows.join('\n')});
+ }
+ let out;
+ try{out=parseSaimoFiles(files).data.items.find(x=>x.id===item.id);}catch(_){return item;}
+ if(!out)return item;
+ return remember(normalize({...out,poster:item.poster,synopsis:item.synopsis,genres:item.genres,tmdbId:item.tmdbId,imdbId:item.imdbId,_letter:letter},'saimo',item.type,root));
+}
 /* Local, documented Saimo files; never upload playlist text or resolve restricted metadata. */
 function parseSaimoFiles(files){
  const clean=s=>String(s||'').replace(/^\uFEFF/,'');
  const lines=t=>clean(t).split(/\r?\n/);
  const filesByName=new Map(files.map(f=>[f.name.toLowerCase(),clean(f.text)]));
- const id=(kind,key)=>{
-  let a=2166136261,b=0x811c9dc5;
-  for(let i=0;i<key.length;i++){const c=key.charCodeAt(i);a=Math.imul(a^c,16777619);b=Math.imul(b^c,1597334677);}
-  return 'local-saimo-'+kind+'-'+(a>>>0).toString(36)+(b>>>0).toString(36);
- };
+ const id=saimoId;
  const years=t=>str(t).match(/\((\d{4})\)\s*$/)?.[1]||'';
  const titleFold=t=>fold(str(t)).replace(/\s+(?:f?hd|4k|sd)\s*$/i,'').trim();
  const channels=new Map(), all=new Map(), bases=new Map(), hints=new Map(), epg={};
@@ -239,10 +425,10 @@ function localRecord(mode,value){
   tx.onerror=tx.onabort=()=>reject(Error('Não foi possível guardar a lista neste navegador.'));
  }));
 }
-function providerConfigured(id){return !!state.config[id]||id==='saimo'&&!!state.localSaimo;}
+function providerConfigured(id){return !!state.config[id]||id==='saimo'&&(!!state.localSaimo||!!state.saimoRoots);}
 function providerIssue(e){
  if(e?.name==='SyntaxError')return 'A resposta não é um catálogo JSON. Verifique o endereço do manifesto.';
- if(/^Exportação|^Use um manifesto|^Não foi possível abrir o armazenamento|^O navegador não permitiu|^A lista local/.test(e?.message||''))return e.message;
+ if(/^Exportação|^Use um manifesto|^Não foi possível abrir o armazenamento|^O navegador não permitiu|^A lista local|^A resposta não é uma lista Saimo|^Informe (?:pastas|ao menos)|^O indice|^Nenhuma fonte|^Índice/.test(e?.message||''))return e.message;
  return explain(e);
 }
 async function remoteSetup(id,uri,refresh){
@@ -259,6 +445,7 @@ async function setup(id,refresh){
    if(!importedData)throw Error('A lista local não foi encontrada. Importe novamente nos ajustes.');
    return {uri:document.baseURI,data:importedData,id};
   }
+  if(id==='saimo'&&state.saimoRoots)return {uri:state.saimoRoots.vod||state.saimoRoots.live,data:{},id,direct:state.saimoRoots};
   return remoteSetup(id,webURL(state.config[id]),refresh);
 }
 async function providers(arg,job){
@@ -337,9 +524,42 @@ function localCatalog(cfg){
  if(top.length)sections.unshift({key:src+':all',title:byId[src].name,items:top});
  staticCache.set(d,{...prior,[src]:sections});return sections;
 }
+// Public metadata fallback for the explicitly configured, reachable, stream-capable Fênix addon.
+function acceptsCinemeta(cfg,type,id){
+ if(cfg.id!=='fenix'||!webURL(state.config.fenix)||webURL(state.config.fenix)!==cfg.uri||!list(cfg.data.types).includes(type)&&list(cfg.data.types).length)return false;
+ const stream=list(cfg.data.resources).find(x=>x==='stream'||x?.name==='stream');
+ if(!stream||list(stream.types).length&&!stream.types.includes(type))return false;
+ const prefixes=list(stream.idPrefixes).length?stream.idPrefixes:list(cfg.data.idPrefixes);
+ return !prefixes.length||prefixes.some(x=>typeof x==='string'&&(id?id.startsWith(x):'tt'.startsWith(x)||/^tt\d+$/.test(x)));
+}
+async function indexedFenixSearch(cfg,arg,catalogs,staticSections){
+ const query=str(arg.query).slice(0,160);
+ if(!query||arg.shelf||arg.genre||num(arg.page,1)!==1)return [];
+ const searchable=['movie','series'].filter(type=>
+  (!arg.type||arg.type===type)&&acceptsCinemeta(cfg,type)&&!catalogs.some(x=>x.type===type)&&
+  !staticSections.some(s=>s.items.some(x=>x.type===type)));
+ const out=await Promise.allSettled(searchable.map(async type=>{
+  // Only the title search goes to Cinemeta: do not pass the selected addon URL, tokens, or headers.
+  const payload=await json(route({uri:cinemeta},'catalog',type,'top',new URLSearchParams({search:query})),{},90000);
+  if(!acceptsCinemeta(cfg,type))return null;
+  const items=list(payload?.metas).slice(0,30).filter(row=>/^tt\d{1,24}$/.test(str(row?.id))&&acceptsCinemeta(cfg,type,row.id))
+   .map(row=>normalize(row,'fenix',type,cinemeta)).filter(x=>x?.type===type)
+   .map(x=>remember({...x,metadataOnly:true}));
+  return items.length?{key:'fenix:index:'+type,title:'Índice Cinemeta · Fênix Flix',items}:null;
+ }));
+ return out.flatMap(r=>r.status==='fulfilled'&&r.value?[r.value]:[]);
+}
 async function remoteCatalog(arg,phase){
  const all=await providers(arg,async cfg=>{
   const page=limit(arg.page,1,10000);
+  if(cfg.direct){
+   if(phase==='live'){
+    const data=await saimoLive(cfg,false,!!arg.refresh);
+    const rows=list(data.channels).map(x=>normalize(x,cfg.id,'live',cfg.direct.live)).filter(Boolean).map(remember);
+    return {rows,errors:[],remoteNext:false};
+   }
+   return saimoBrowse(cfg,arg,phase,page);
+  }
   let c=list(cfg.data.catalogs).filter(isCatalog).filter(x=>!arg.type||arg.type===x.type||arg.type==='live'&&/^(live|tv|channel)$/.test(x.type));
   if(arg.shelf)c=c.filter(x=>x.id===arg.shelf);
   const shelves=unique(c.map(x=>({id:x.id,name:str(x.name,x.id),title:str(x.name,x.id)})),x=>x.id);
@@ -384,6 +604,7 @@ async function remoteCatalog(arg,phase){
    const at=(page-1)*60;total=rows.length;
    if(rows.length>at+60)offsets[cfg.id+':json']=true;
    if(!arg.shelf)sections.push({key:cfg.id+':json',title:byId[cfg.id].name,items:rows.slice(at,at+60).map(remember)});
+   if(cfg.id==='fenix')sections.push(...await indexedFenixSearch(cfg,arg,list(cfg.data.catalogs).filter(isCatalog),staticSections));
   }
   if(phase==='live'){
    const staticLive=list(cfg.data.channels).map(x=>normalize(x,cfg.id,'live',cfg.uri)).filter(Boolean);
@@ -398,7 +619,7 @@ function collapse(items){const seen=new Map();items.forEach(x=>{const k=identity
 function localEntry(e){
  const {seasons,_raw,_base,...safe}=e;return safe;
 }
-function markConfigured(){return boxes.map(p=>({...p,configured:providerConfigured(p.id),local:p.id==='saimo'&&state.localSaimo||null}));}
+function markConfigured(){return boxes.map(p=>({...p,configured:providerConfigured(p.id),local:p.id==='saimo'&&state.localSaimo||null,direct:p.id==='saimo'&&!!state.saimoRoots}));}
 function settings(){return {providers:markConfigured(),tmdbConfigured:!!state.config.tmdb};}
 function clearSources(){network.clear();found.clear();aliases.clear();livePaging.clear();liveViews.clear();}
 async function validateConnection(id,address){
@@ -425,7 +646,7 @@ function configForm(arg){
   controls.className='controls';
   const cancel=document.createElement('button'), remove=document.createElement('button'), submit=document.createElement('button');
   cancel.type=remove.type='button';submit.type='submit';cancel.textContent='Cancelar';remove.textContent='Remover';submit.textContent=tmdb?'Salvar':'Testar e salvar';cancel.className=remove.className='btn';submit.className='btn primary';remove.disabled=tmdb?!state.config[id]:!providerConfigured(id);
-  let importing=null,fileInput=null;
+  let importing=null,fileInput=null,directSubmit=null,liveRoot=null,vodRoot=null;
   controls.append(cancel,remove,submit);form.append(title,help,input,status,controls);
   if(saimo){
    const local=document.createElement('section'), summary=document.createElement('button'), hint=document.createElement('p');
@@ -438,20 +659,34 @@ function configForm(arg){
    importing=document.createElement('button');importing.type='button';importing.className='btn';importing.textContent='Importar arquivos';importing.disabled=true;
    fileInput.onchange=()=>{importing.disabled=!fileInput.files.length;};
    local.append(hint,fileInput,importing);form.append(summary,local);
+   const openDirect=document.createElement('button'), panel=document.createElement('section'), note=document.createElement('p');
+   panel.id='saimo-direct-fields';panel.hidden=true;
+   openDirect.type='button';openDirect.className='btn';openDirect.textContent='Conectar pastas Saimo';openDirect.setAttribute('aria-expanded','false');openDirect.setAttribute('aria-controls',panel.id);
+   openDirect.onclick=()=>{panel.hidden=!panel.hidden;openDirect.setAttribute('aria-expanded',String(!panel.hidden));};
+   note.textContent='Informe a pasta HTTPS autorizada dos canais, dos filmes e séries, ou ambas. O servidor precisa permitir consulta direta pelo navegador. Cada endereço termina em /.';
+   function rootInput(label,placeholder){
+    const n=document.createElement('input');n.type='password';n.className='field';n.autocomplete='off';n.spellcheck=false;n.setAttribute('aria-label',label);n.placeholder=placeholder;return n;
+   }
+   liveRoot=rootInput('Pasta HTTPS dos canais','https://…/canais/');
+   vodRoot=rootInput('Pasta HTTPS dos filmes e séries','https://…/filmes/');
+   directSubmit=document.createElement('button');directSubmit.type='button';directSubmit.className='btn primary';directSubmit.textContent='Testar e salvar pastas';
+   panel.append(note,liveRoot,vodRoot,directSubmit);form.append(openDirect,panel);
+
   }
   dlg.append(form);document.body.append(dlg);
   let finished=false,inCommit=false;
   dlg.addEventListener('cancel',e=>{if(inCommit)e.preventDefault();});
-  dlg.addEventListener('close',()=>{finished=true;input.value='';if(fileInput)fileInput.value='';dlg.remove();resolve(settings());},{once:true});
+  dlg.addEventListener('close',()=>{finished=true;input.value='';if(fileInput)fileInput.value='';if(liveRoot)liveRoot.value=vodRoot.value='';dlg.remove();resolve(settings());},{once:true});
   cancel.onclick=()=>dlg.close();
   function busy(is,msg=''){submit.disabled=is;remove.disabled=is||(tmdb?!state.config[id]:!providerConfigured(id));if(importing)importing.disabled=is||!fileInput.files.length;
-   if(fileInput)fileInput.disabled=is;status.textContent=msg;}
-  async function changed(value,newImport){
+   if(fileInput)fileInput.disabled=is;if(directSubmit){directSubmit.disabled=is;liveRoot.disabled=is;vodRoot.disabled=is;}status.textContent=msg;}
+  async function changed(value,newImport,newRoots){
    inCommit=true;cancel.disabled=true;
    try{
-    const old=state.config[id], oldLocal=saimo?state.localSaimo:null, oldData=oldLocal?(importedData||await localRecord('get')):undefined;
+    const old=state.config[id], oldRoots=saimo?state.saimoRoots:null, oldLocal=saimo?state.localSaimo:null, oldData=oldLocal?(importedData||await localRecord('get')):undefined;
     if(newImport)await localRecord('put',newImport.data);
     else if(oldLocal)await localRecord('delete');
+    if(saimo){if(newRoots)state.saimoRoots=newRoots;else delete state.saimoRoots;}
     if(newImport){
       state.localSaimo=newImport.counts;importedData=newImport.data;delete state.config[id];
     }else{
@@ -462,7 +697,8 @@ function configForm(arg){
     catch(e){
      if(old)state.config[id]=old;else delete state.config[id];
      if(saimo){
-      if(oldLocal)state.localSaimo=oldLocal;else delete state.localSaimo;importedData=oldData;
+      if(oldLocal)state.localSaimo=oldLocal;else delete state.localSaimo;
+      if(oldRoots)state.saimoRoots=oldRoots;else delete state.saimoRoots;importedData=oldData;
       if(oldData)await localRecord('put',oldData).catch(()=>{});
       else if(newImport)await localRecord('delete').catch(()=>{});
      }
@@ -484,6 +720,15 @@ function configForm(arg){
     if(parsed.counts.skipped)status.textContent=parsed.counts.skipped+' fontes incompatíveis foram ignoradas.';
     await changed('',parsed);
    }catch(e){if(!finished)busy(false,e.message||'Não foi possível importar a lista.');}
+  };
+  if(directSubmit)directSubmit.onclick=async()=>{
+   const live=str(liveRoot.value),vod=str(vodRoot.value);
+   if(!live&&!vod){busy(false,'Informe ao menos uma pasta HTTPS do formato Saimo.');return;}
+   if(live&&!saimoRoot(live)||vod&&!saimoRoot(vod)){busy(false,'Informe pastas HTTPS terminadas em /, sem parâmetros.');return;}
+   const roots={live:live?saimoRoot(live):'',vod:vod?saimoRoot(vod):''};
+   busy(true,'Testando as pastas neste navegador…');
+   try{await validateSaimoRoots(roots);if(!finished)await changed('',null,roots);}
+   catch(e){if(!finished)busy(false,providerIssue(e));}
   };
   form.onsubmit=async e=>{
    e.preventDefault();const v=input.value.trim();const safe=tmdb?(/^[A-Za-z0-9_.-]{20,600}$/.test(v)?v:''):webURL(v);
@@ -581,7 +826,20 @@ async function details(arg){
  if(!item.id)return {};
  if(item.source==='demo')return decorate(item);
  const options=await providers({source:item.source},async cfg=>{
+   if(cfg.direct)return {item:await saimoLoadDetails(cfg,item)};
    const target=exactIDs(item,cfg.id,cfg,'meta');
+   if(item.metadataOnly&&item.type==='series'&&/^tt\d{1,24}$/.test(target.id)&&acceptsCinemeta(cfg,'series',target.id)){
+    let indexed=null;
+    try{
+     const r=await json(route({uri:cinemeta},'meta','series',target.id),{},90000);
+     if(acceptsCinemeta(cfg,'series',target.id)&&str(r.meta?.id)===target.id){
+      const videos=list(r.meta.videos).filter(e=>Number.isInteger(e?.season)&&e.season>=0&&positive(e.episode)&&e.id===target.id+':'+e.season+':'+Number(e.episode));
+      const record=normalize({...r.meta,videos,seasons:undefined},cfg.id,'series',cinemeta);
+      if(record?.type==='series')indexed={...item,...Object.fromEntries(Object.entries(record).filter(([,v])=>v!==''&&(!Array.isArray(v)||v.length))),id:item.id,metadataOnly:true};
+     }
+    }catch(_){}
+    if(indexed)return {item:indexed};
+   }
    if(!declared(cfg.data,'meta'))return target.item?{item:target.item}:{};
    if(!target.id)return {};
    const r=await json(route(cfg,'meta',providerType(item),target.id),{},90000);
@@ -651,6 +909,12 @@ async function sources(arg){
  }
  const result=await providers({},async cfg=>{
    const known=exactIDs(item,cfg.id,cfg,'stream');let target=known.item;
+   if(cfg.direct){
+    const selected=target||item;
+    if(selected.source!=='saimo')return {items:[],omitted:0};
+    const loaded=selected.type==='live'?selected:await saimoLoadDetails(cfg,selected);
+    return streamsFrom(baseStreams(loaded,arg,arg.episodeId),cfg.uri,byId.saimo.name);
+   }
    if(!target&&known.id&&declared(cfg.data,'meta')&&item.type==='series'){
     try{const r=await json(route(cfg,'meta','series',known.id));target=normalize(r.meta,cfg.id,'series',cfg.uri);}catch(_){}
    }
@@ -692,6 +956,10 @@ async function guide(arg){
  const channel=boxes.map(p=>found.get(p.id+'|live:'+arg.id)).find(Boolean);
  if(!channel)return {items:[],notice:'Canal não encontrado.'};
  const res=await providers({source:channel.source},async cfg=>{
+   if(cfg.direct){
+    const data=await saimoLive(cfg,true);
+    return {items:epgOut(data.epg[channel._sourceId]),source:byId.saimo.name};
+   }
    const row=channel._raw||{};
    let epg=guideItems(row.epg||row.guide||row.programs);
    if(!epg.length&&cfg.data.epg&&typeof cfg.data.epg==='object')epg=guideItems(cfg.data.epg[row.epgId||channel._sourceId||arg.id]);
@@ -742,7 +1010,7 @@ async function search(arg){
  const base=g.flatMap(r=>list(r.sections)).flatMap(s=>list(s.items)).filter(x=>x.type!=='live');
  if(!arg.source&&p===1&&!boxes.some(x=>providerConfigured(x.id)))base.push(...demos.filter(x=>matches(x,arg)));
  const offsets=Object.assign({},...g.map(r=>r.offsets||{}));
- const catalogs=Object.fromEntries(g.map(r=>[r.provider,{status:r.error?'error':r.errors?.length?'partial':'ok',exposedShelves:list(r.shelves).map(x=>({key:x.id,title:x.title})),complete:!list(r.shelves).length&&!r.error,matched:r.total||0}]));
+ const catalogs=Object.fromEntries(g.map(r=>[r.provider,{status:r.error?'error':r.errors?.length?'partial':'ok',exposedShelves:list(r.shelves).map(x=>({key:x.id,title:x.title})),complete:r.complete??(!list(r.shelves).length&&!r.error),matched:r.total||0,metadataOnly:list(r.sections).some(s=>s.key?.startsWith('fenix:index:'))}]));
  const notes=g.flatMap(r=>r.errors||r.error&&[r.error]||[]);
  return {items:collapse(base).map(decorate),offsets,nextPage:Object.keys(offsets).length?p+1:0,catalogs,notice:notes[0]||''};
 }
@@ -750,6 +1018,10 @@ async function genres(arg){
  const counts=new Map();
  const bump=(name,n=1)=>{if(name){const k=fold(name),g=counts.get(k)||{id:name,name,count:0};g.count+=n;counts.set(k,g);}};
  const raw=await providers({},async cfg=>{
+  if(cfg.direct){
+   const cover=cfg.direct.vod?await saimoOptional(cfg.direct.vod,'fichas.txt').then(saimoCovers):new Map();
+   return {names:Array.from(new Set(Array.from(cover.values()).flatMap(x=>x.genres))),items:[]};
+  }
   return {names:list(cfg.data.catalogs).filter(x=>isCatalog(x)&&(!arg.type||arg.type===x.type)).flatMap(x=>list(extras(x).get('genre')?.options)),
     items:localCatalog(cfg).flatMap(s=>s.items)};
  });
@@ -788,5 +1060,5 @@ const handler={viewerProfiles:profiles, settings, configure:configForm, home, se
 ['play','liveTune','liveStop','liveRect','liveProgram'].forEach(m=>handler[m]=a=>media(m,a));
 window.CenaWebStore={saveProgress,positionFor:key=>Number(user().positions[key])||0};
 window.CenaAdapter=handler;
-window.CenaSaimoFormat={parse:parseSaimoFiles,validateConnection};
+window.CenaSaimoFormat={parse:parseSaimoFiles,validateConnection,validateSaimoRoots};
 }());

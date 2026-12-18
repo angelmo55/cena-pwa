@@ -13,7 +13,7 @@ function instance(fixture, initial, saved=new Map()){
   fetch:async (uri,opts)=>{
    calls.push({uri,opts});
    const out=await fixture(new URL(uri),opts);
-   return out===undefined?{ok:false,status:404}:{ok:true,text:async()=>JSON.stringify(out)};
+   return out===undefined?{ok:false,status:404}:{ok:true,text:async()=>typeof out?.textFixture==='string'?out.textFixture:JSON.stringify(out)};
   }
  };
  vm.runInNewContext(src,sandbox,{filename:'bridge.js'});
@@ -152,4 +152,63 @@ test('connection validation verifies format and a manifest catalog, never fabric
  assert.deepEqual(Array.from(calls,x=>new URL(x.uri).pathname),['/manifest.json','/catalog/movie/p.json']);
  await assert.rejects(window.CenaSaimoFormat.validateConnection('saimo','https://format.invalid/'),/Use um manifesto/);
  await assert.rejects(window.CenaSaimoFormat.validateConnection('saimo','https://blocked.invalid/'),/HTTP 404/);
+});
+test('direct Saimo validates declared roots, lists pages and fetches only the selected episode chunk',async()=>{
+ const n=Date.now(), table={
+  '/live/catalogo.txt':'canal: Canal Autor\nfonte: https://media.invalid/channel.m3u8\ncategoria: Cinema',
+  '/live/canais.txt':'#EXTM3U\n#EXTINF:-1 tvg-id="canal-autor" group-title="Cinema",Canal Autor\nhttps://media.invalid/reserva.m3u8',
+  '/live/epg.json':JSON.stringify({v:1,g:{'canal-autor':[[n-120000,n+120000,'Programa autorizado']]}}),
+  '/vod/indice.txt':'base: 0 https://media.invalid/filmes/\nbase: 1 https://media.invalid/series/\nA\t61\t2\t0\n#\t1\t0\t0',
+  '/vod/busca.txt':Array.from({length:61},(_,i)=>'Aventura '+i+' (2026)\tf\tA\t2026').concat(['A Série\t s\tA\t2026'.replace(' s','s'),'A Outra Série\ts\tA\t2025','123 História\tf\t#\t2022']).join('\n'),
+  '/vod/destaques.txt':'capa: https://art.invalid/thumb\nfila\tSeleção autorizada\ns\tA Série\tA\t2026\t/poster.png',
+  '/vod/fichas.txt':'capa: https://art.invalid/thumb\ns\tA Série\t112\t/series.png\tDrama',
+  '/vod/filmes-A.txt':Array.from({length:61},(_,i)=>'Aventura '+i+' (2026)\tdub=0:a'+i).join('\n'),
+  '/vod/filmes-#.txt':'123 História (2022)\tleg=0:123',
+  '/vod/series-A.txt':'A Série\t2026\t2\t3\nA Outra Série\t2025\t7\t10',
+  '/vod/series-A-2.txt':'@A Série\t2026\n1\t1\tdub\t1:9000\n1\t1\tleg\t1:9100\n1\t2\tdub\t1:9001\n@Não carregar\t2026\n1\t1\tdub\t1:other',
+  '/vod/series-A-7.txt':'@A Outra Série\t2025\n1\t1\tdub\t1:other'
+ };
+ const roots={live:'https://publisher.invalid/live/',vod:'https://publisher.invalid/vod/'};
+ const {adapter,window,calls}=instance(u=>{
+  if(u.host==='publisher.invalid'){
+   const textFixture=table[decodeURIComponent(u.pathname)];
+   if(textFixture)return {textFixture};
+  }
+ },{...state(),saimoRoots:roots});
+ assert.equal((await window.CenaSaimoFormat.validateSaimoRoots(roots)).advertised,64);
+ assert.deepEqual(Array.from(calls,x=>decodeURIComponent(new URL(x.uri).pathname)).sort(),['/live/catalogo.txt','/vod/indice.txt']);
+ const home=await adapter.home({});
+ assert.equal(home.hero[0].title,'A Série');
+ assert.equal(home.sections.some(x=>x.key==='demo'),false);
+ const p1=await adapter.search({source:'saimo',type:'movie',page:1});
+ const p2=await adapter.search({source:'saimo',type:'movie',page:2,offsets:p1.offsets});
+ assert.equal(p1.items.length,60);assert.equal(p1.nextPage,2);assert.equal(p2.items.length,2);assert.equal(p2.nextPage,0);
+ assert.ok(!calls.some(x=>/series-A-\d+\.txt|filmes-A\.txt/.test(x.uri)),'list does not download title streams or episode archive');
+ const d=await adapter.detail({item:home.hero[0]});
+ assert.equal(d.seasons[0].episodes.length,2);assert.equal(d.poster,'https://art.invalid/thumb/series.png');
+ const play=await adapter.sources({item:d,episode:1,season:1,episodeId:d.seasons[0].episodes[0].id});
+ assert.deepEqual(Array.from(play.items,x=>x.url),['https://media.invalid/series/9000.mp4','https://media.invalid/series/9100.mp4']);
+ assert.ok(calls.some(x=>/series-A-2\.txt/.test(x.uri)));
+ assert.ok(!calls.some(x=>/series-A-7\.txt/.test(x.uri)));
+ const one=await adapter.search({source:'saimo',type:'movie',query:'123',page:1});
+ const movie=await adapter.sources({item:one.items[0]});assert.equal(movie.items[0].url,'https://media.invalid/filmes/123.mp4');
+ assert.ok(calls.some(x=>/filmes-%23\.txt/.test(x.uri)));
+ const tv=await adapter.live({page:1});assert.equal(tv.items[0].title,'Canal Autor');
+ assert.equal((await adapter.sources({item:tv.items[0]})).items.length,2);
+ assert.equal((await adapter.guide({id:tv.items[0].id})).items[0].title,'Programa autorizado');
+ assert.ok(calls.every(x=>x.opts.credentials==='omit'&&x.opts.redirect==='error'&&!x.opts.headers));
+});
+test('direct mode falls back to announced letter files, never touches an unconfigured provider on validation failure',async()=>{
+ const root='https://publisher.invalid/public/';
+ const {adapter,window,calls}=instance(u=>{
+  if(u.pathname.endsWith('/indice.txt')&&u.host==='publisher.invalid')return {textFixture:'Letra\tN\t0\nB\t1\t0\t0'};
+  if(u.pathname.endsWith('/filmes-B.txt'))return {textFixture:'Boa tarde (2026)\tdub=https://media.invalid/boa.mp4'};
+ },{...state(),saimoRoots:{vod:root}});
+ const result=await adapter.search({source:'saimo',query:'boa'});
+ assert.equal(result.items[0].title,'Boa tarde');
+ assert.ok(calls.some(x=>/\/filmes-B\.txt$/.test(x.uri)));
+ await assert.rejects(window.CenaSaimoFormat.validateSaimoRoots({vod:'https://forbidden.invalid/folder/'}),/HTTP 404/);
+ await assert.rejects(window.CenaSaimoFormat.validateSaimoRoots({vod:'https://forbidden.invalid/path?private=unused'}),/sem parâmetros/);
+ assert.equal((await adapter.settings()).providers[0].direct,true);
+ assert.ok(!calls.some(x=>x.uri.includes('private=')));
 });
