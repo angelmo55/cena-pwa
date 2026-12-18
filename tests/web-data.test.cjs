@@ -299,3 +299,65 @@ test('Saimo direct TV exposes all multiple batches, not just the first 100',asyn
  while(p){const r=await adapter.live({group:'cinema',page:p});r.items.forEach(x=>ids.add(x.id));assert.equal(r.total,231);p=r.nextPage;n++;assert.ok(n<=3);}
  assert.equal(ids.size,231);
 });
+test('a Fênix card finds exact unwatched Saimo match and retains signed short-link query plus intelligible omissions',async()=>{
+ const lists={
+  'indice.txt':'base: 0 https://media.test/movies/\nA\t2\t0\t0',
+  'busca.txt':'A Casa (1990)\tf\tA\t1990\nA Casa (2020)\tf\tA\t2020',
+  'fichas.txt':'f\tA Casa (1990)\t350\t\tComédia\nf\tA Casa (2020)\t351\t\tComédia',
+  'filmes-A.txt':'A Casa (1990)\tdub=0:main?authorized=public-sample&format=mp4\tleg=0:main?authorized=public-sample&format=mp4\tdub=http://media.test/native.mp4\tleg=0:legacy.mkv\nA Casa (2020)\tdub=0:wrong-remake'
+ };
+ const {adapter,calls}=instance(u=>{
+  if(u.host==='saimo-lists.test'){
+   const textFixture=lists[u.pathname.split('/').pop()];if(textFixture)return {textFixture};
+  }
+  if(u.host==='fenix-feed.test'){
+   if(u.pathname.endsWith('manifest.json'))return {resources:[{name:'stream',types:['movie'],idPrefixes:['tt']}],types:['movie']};
+   if(u.pathname==='/stream/movie/tt929292.json')return {streams:[
+    {url:'https://media.test/fenix.mp4',headers:{},behaviorHints:{proxyHeaders:{request:{},response:{}}}},
+    {url:'https://media.test/player.mpd'}, {url:'http://media.test/plain.mp4'}, {infoHash:'synthetic'}, {externalUrl:'https://provider.test/player'},
+    {url:'https://media.test/restricted.mp4',behaviorHints:{proxyHeaders:{request:{Referer:'https://protected.test'}}}}
+   ]};
+  }
+ },{...state({fenix:'https://fenix-feed.test/manifest.json'}),saimoRoots:{vod:'https://saimo-lists.test/vod/'}});
+ const r=await adapter.sources({item:{id:'tt929292',imdbId:'tt929292',type:'movie',source:'fenix',title:'A Casa',year:'1990',tmdbId:'350'}});
+ assert.equal(r.providers.saimo.compatible,2);assert.equal(r.providers.saimo.omitted,2);
+ assert.equal(r.providers.fenix.compatible,1);assert.equal(r.providers.fenix.omitted,5);
+ assert.deepEqual(JSON.parse(JSON.stringify(r.providers.fenix.reasons)),{format:1,address:1,torrent:1,external:1,restricted:1});
+ assert.deepEqual(Array.from(r.items.filter(x=>x.provider==='Saimo'),x=>x.audio),['Dublado','Legendado']);
+ assert.ok(r.items.filter(x=>x.provider==='Saimo').every(x=>x.url==='https://media.test/movies/main.mp4?authorized=public-sample&format=mp4'));
+ assert.ok(!calls.some(x=>new URL(x.uri).host==='media.test'),'media was never fetched for discovery');
+ const wrong=await adapter.sources({item:{id:'tt929293',imdbId:'tt929293',type:'movie',source:'fenix',title:'A Casa',year:'1990',tmdbId:'999'}});
+ assert.equal(wrong.providers.saimo.compatible,0,'conflicting IDs must not route an identically named title');
+});
+test('episode from Saimo requests Fênix exact provider episode ID when card exists without episode data',async()=>{
+ const lists={'indice.txt':'A\t0\t1\t0','busca.txt':'A Jornada\ts\tA\t2024','fichas.txt':'s\tA Jornada\t777\t\tDrama',
+  'series-A.txt':'A Jornada\t2024\t1\t2','series-A-1.txt':'@A Jornada\t2024\n1\t1\tdub\thttps://media.test/episode1.mp4\n1\t2\tleg\thttps://media.test/episode2.mp4'};
+ const {adapter,calls}=instance(u=>{
+  if(u.host==='saimo-lists.test'){
+   const textFixture=lists[u.pathname.split('/').pop()];if(textFixture)return {textFixture};
+  }
+  if(u.host==='fenix-feed.test'){
+   if(u.pathname.endsWith('manifest.json'))return {catalogs:[{type:'series',id:'popular'}],resources:['stream','meta']};
+   if(u.pathname==='/catalog/series/popular.json')return {metas:[{id:'fenix-series-555',type:'series',name:'A Jornada',releaseInfo:'2024',imdbId:'tt55555',tmdbId:777}]};
+   if(u.pathname==='/meta/series/fenix-series-555.json')return {meta:{id:'fenix-series-555',type:'series',name:'A Jornada',releaseInfo:'2024',imdbId:'tt55555',tmdbId:777,
+    videos:[{id:'ep-555-1',season:1,episode:1},{id:'ep-555-2',season:1,episode:2}]}};
+   if(u.pathname==='/stream/series/ep-555-2.json')return {streams:[],items:[{url:'https://media.test/fenix-episode2.mp4'}]};
+  }
+ },{...state({fenix:'https://fenix-feed.test/manifest.json'}),saimoRoots:{vod:'https://saimo-lists.test/vod/'}});
+ const f=await adapter.search({source:'fenix',type:'series'});assert.equal(f.items[0].id,'fenix-series-555');
+ const s=await adapter.search({source:'saimo',type:'series'});assert.equal(s.items[0].tmdbId,'777');
+ const d=await adapter.detail({item:s.items[0]});
+ const r=await adapter.sources({item:d,season:1,episode:2,episodeId:d.seasons[0].episodes[1].id});
+ assert.deepEqual(Array.from(r.items,x=>x.url),['https://media.test/episode2.mp4','https://media.test/fenix-episode2.mp4']);
+ assert.ok(calls.some(x=>x.uri.endsWith('/meta/series/fenix-series-555.json')));
+ assert.ok(!calls.some(x=>x.uri.includes('ep-555-1')||x.uri.includes('/stream/')&&x.uri.includes('local-saimo')));
+});
+test('authorized JSON streams and sources arrays plus episode maps are additive, never wrong season',async()=>{
+ const {adapter}=instance(u=>u.pathname==='/contents.json'?{items:[
+  {id:'series-local',type:'series',title:'A Série',year:'2026',
+   seasons:[{season:1,episodes:[{id:'e1',number:2,streams:[],sources:[{url:'https://media.test/s01e02.mp4'}]}]},{season:2,episodes:[{id:'e2',number:2,streams:[{url:'https://media.test/s02e02.mp4'}]}]}]}
+ ],streams:{'series-local':{'1:2':[{url:'https://media.test/s01e02-alt.mp4'}]}}}:undefined,state({fenix:'https://json.test/contents.json'}));
+ const x=(await adapter.search({source:'fenix',type:'series'})).items[0];
+ const r=await adapter.sources({item:x,season:1,episode:2,episodeId:'e2'});
+ assert.deepEqual(Array.from(r.items,y=>y.url),['https://media.test/s01e02.mp4','https://media.test/s01e02-alt.mp4']);
+});

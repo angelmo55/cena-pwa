@@ -352,6 +352,13 @@ function open(args,sources,preview){
   if(!live)tools.append(button('−10 s',()=>skip(-10)),button('+10 s',()=>skip(10)));
   tools.append(s.mute,tracksButton);
   if(live)tools.append(button('Recuperar imagem',()=>retry(s)));
+  if(!live&&args.playbackKey&&typeof ui().choosePlaybackSource==='function'){
+    tools.append(button('Fontes',()=>{
+      if(s!==active)return;
+      close(s,true);
+      ui().choosePlaybackSource(args.playbackKey);
+    }));
+  }
   if(args.hasNextEpisode&&!live)tools.append(button('Próximo episódio',()=>close(s,true,true)));
   s.fullButton=button('Tela cheia',()=>fullscreen(s));tools.append(s.fullButton);
   controls.append(bar,tools,s.tracks);

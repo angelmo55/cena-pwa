@@ -34,3 +34,11 @@ tela cheia nativa, o player ocupa a tela disponível sem esticar a imagem.
 O Cena tenta uma variante HLS ou uma fonte alternativa publicada quando uma
 transmissão de TV tem som, mas não entrega imagem decodificável. A reprodução
 depende de uma variante compatível; rádio identificado continua só com áudio.
+
+### Fontes de filmes e séries
+
+O seletor consulta Saimo e Fênix Flix para a mesma obra quando os identificadores
+coincidem ou o título e o ano exatos correspondem sem conflito. Mostra quantas
+fontes cada serviço devolveu, incluindo o motivo de exclusão dos links que o
+navegador não oferece. Dentro do player, **Fontes** volta ao seletor do mesmo
+filme ou episódio.

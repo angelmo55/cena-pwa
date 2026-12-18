@@ -58,13 +58,31 @@ const found=new Map(), aliases=new Map(), network=new Map(), staticCache=new Wea
 function remember(item){
   if(found.size>=45000&&!found.has(item.source+'|'+stable(item)))found.delete(found.keys().next().value);
   found.set(item.source+'|'+stable(item),item);
-  const k=identity(item);
-  if(k){if(aliases.size>=45000&&!aliases.has(k))aliases.delete(aliases.keys().next().value);const m=aliases.get(k)||new Map();m.set(item.source,item);aliases.set(k,m);}
+  for(const k of identities(item)){
+   if(aliases.size>=90000&&!aliases.has(k))aliases.delete(aliases.keys().next().value);
+   const m=aliases.get(k)||new Map();m.set(item.source,item);aliases.set(k,m);
+  }
   return item;
 }
-function identity(x){const imdb=str(x.imdbId||x.ids?.imdb);if(/^tt\d+$/.test(imdb))return x.type+':'+imdb;
-  const tmdb=str(String(x.tmdbId||x.ids?.tmdb||''));if(/^\d+$/.test(tmdb))return x.type+':tmdb:'+tmdb;
-  return '';
+function imdbOf(x){const v=str(x?.imdbId||x?.ids?.imdb||x?.id);return /^tt\d{1,24}$/.test(v)?v:'';}
+function tmdbOf(x){const v=str(String(x?.tmdbId||x?.ids?.tmdb||''));return /^\d{1,15}$/.test(v)?v:'';}
+function identities(x){
+ const imdb=imdbOf(x), tmdb=tmdbOf(x);
+ return [imdb&&x.type+':'+imdb,tmdb&&x.type+':tmdb:'+tmdb].filter(Boolean);
+}
+function identity(x){return identities(x)[0]||'';}
+function matchTitle(a,b){
+ if(a.type!==b.type)return false;
+ const i=imdbOf(a), j=imdbOf(b), m=tmdbOf(a), n=tmdbOf(b);
+ if(i&&j&&i!==j||m&&n&&m!==n)return false;
+ if(i&&i===j||m&&m===n)return true;
+ const y=str(a.year), z=str(b.year);
+ return /^\d{4}$/.test(y)&&y===z&&[a.title,a.originalTitle].some(s=>str(s)&&[b.title,b.originalTitle].some(t=>fold(s)===fold(t)));
+}
+function oneMatch(rows,want){
+ const same=unique(rows.filter(x=>matchTitle(x,want)),x=>x.source+'|'+stable(x));
+ const ids=identities(want), matched=ids.length?same.filter(x=>identities(x).some(k=>ids.includes(k))):[];
+ return matched.length===1?matched[0]:matched.length?null:same.length===1?same[0]:null;
 }
 function localFor(x){return found.get(x.source+'|'+stable(x))||demos.find(z=>z.id===x.id)||(x.id===demoChannel.id?demoChannel:x);}
 function epoch(v){if(v==null||v==='')return 0;const n=Number(v);if(!Number.isFinite(n)){const p=Date.parse(v);return Number.isFinite(p)?p:0;}return n<1e11?n*1000:n;}
@@ -292,12 +310,12 @@ async function saimoLoadDetails(cfg,item){
    files.push({name:file,text:[matched._full,matched.year,matched._chunk,'1'].join('\t')},{name:episodeFile,text:rows.join('\n')});
  }
  let out;
- try{out=parseSaimoFiles(files).data.items.find(x=>x.id===item.id);}catch(_){return item;}
+ try{out=parseSaimoFiles(files,{includeUnplayable:true}).data.items.find(x=>x.id===item.id);}catch(_){return item;}
  if(!out)return item;
  return remember(normalize({...out,poster:item.poster,synopsis:item.synopsis,genres:item.genres,tmdbId:item.tmdbId,imdbId:item.imdbId,_letter:letter},'saimo',item.type,root));
 }
 /* Local, documented Saimo files; never upload playlist text or resolve restricted metadata. */
-function parseSaimoFiles(files){
+function parseSaimoFiles(files,options={}){
  const clean=s=>String(s||'').replace(/^\uFEFF/,'');
  const lines=t=>clean(t).split(/\r?\n/);
  const filesByName=new Map(files.map(f=>[f.name.toLowerCase(),clean(f.text)]));
@@ -307,16 +325,17 @@ function parseSaimoFiles(files){
  const titleFold=t=>fold(str(t)).replace(/\s+(?:f?hd|4k|sd)\s*$/i,'').trim();
  const channels=new Map(), all=new Map(), bases=new Map(), hints=new Map(), epg={};
  let skipped=0;
- function playable(input){
-   const url=webURL(str(input));
-   if(!url||/[|]/.test(url)||/\.(?:mpd|ts|mkv|avi|zip|torrent)$/i.test(new URL(url).pathname)){skipped++;return '';}
-   return url;
- }
+ const rejected={};
+ function drop(reason){skipped++;rejected[reason]=(rejected[reason]||0)+1;return null;}
  function clip(row){
-   if(!row)return null;const url=row.blocked?(skipped++,''):playable(row.url);
-   return url?{url,quality:str(row.quality),audio:str(row.audio),label:str(row.label)}:null;
+   if(!row)return null;
+   const url=webURL(str(row.url));
+   const reason=row.blocked?'restricted':streamReason(row,url)||(/\.ts$/i.test(new URL(url).pathname)?'format':'');
+   if(reason)return drop(reason);
+   return {url,quality:str(row.quality),audio:str(row.audio),label:str(row.label)};
  }
- function append(target,variants){const known=new Set(target.map(x=>x.url));variants.forEach(x=>{if(x&&!known.has(x.url)){target.push(x);known.add(x.url);}});}
+ function changes(before){return Object.fromEntries(Object.keys(rejected).flatMap(k=>rejected[k]>(before[k]||0)?[[k,rejected[k]-(before[k]||0)]]:[]));}
+ function append(target,variants){const known=new Set(target.map(streamKey));variants.forEach(x=>{if(x&&!known.has(streamKey(x))){target.push(x);known.add(streamKey(x));}});}
  function channel(raw){
   const name=str(raw.title).slice(0,160);if(!name||!raw.streams.length)return;
   const key=titleFold(name), item=channels.get(key)||{id:id('live',key),type:'live',title:name,group:str(raw.group)||'Outros canais',audioOnly:raw.audioOnly===true||radioGroup(raw.group),logo:webURL(str(raw.logo)),epgId:str(raw.epgId),streams:[]};
@@ -363,12 +382,12 @@ function parseSaimoFiles(files){
  function variants(txt,mode){
   const audio=/^dub$/i.test(mode)?'Dublado':/^leg$/i.test(mode)?'Legendado':'';
   return String(txt||'').split(',').flatMap(piece=>{
-    const f=piece.trim(), rel=f.match(/^(\d{1,4}):([a-z0-9_.\/-]+)$/i);
+    const f=piece.trim(), rel=f.match(/^(\d{1,4}):([a-z0-9_.\/-]+)(\?[^\s#|]*)?$/i);
     let raw=f;
     if(rel){
       const base=bases.get(rel[1]), file=rel[2];
-      if(!base||file.startsWith('/')||file.split('/').some(x=>x==='..'||x==='.'||x==='')){skipped++;return [];}
-      raw=new URL(/\.[a-z0-9]{2,5}$/i.test(file.split('/').at(-1))?file:file+'.mp4',base).href;
+      if(!base||file.startsWith('/')||file.split('/').some(x=>x==='..'||x==='.'||x==='')){drop('address');return [];}
+      raw=new URL((/\.[a-z0-9]{2,5}$/i.test(file.split('/').at(-1))?file:file+'.mp4')+(rel[3]||''),base).href;
     }
     const x=clip({url:raw,audio});return x?[x]:[];
   });
@@ -393,9 +412,12 @@ function parseSaimoFiles(files){
    if(/\.m3u8?$/.test(name)||name==='canais.txt'&&/^\s*#EXTM3U/i.test(txt))parseM3U(txt);
    if(/^filmes-[a-z#]\.txt$/.test(name))for(const line of lines(txt)){
      if(!line||line.startsWith('#'))continue;
-     const [title,...fields]=line.split('\t'), streams=[];
+     const [title,...fields]=line.split('\t'), streams=[], before={...rejected};
      for(const field of fields){const eq=field.indexOf('=');if(eq>0)append(streams,variants(field.slice(eq+1),field.slice(0,eq)));}
-     if(streams.length){const x=entry('movie',title);if(x)append(x.streams,streams);}
+     const dropped=changes(before);
+     if(streams.length||options.includeUnplayable&&Object.keys(dropped).length){
+      const x=entry('movie',title);if(x){append(x.streams,streams);x._rejected=mergeReasons(x._rejected,dropped);}
+     }
    }
    if(/^series-[a-z#]\.txt$/.test(name))for(const line of lines(txt)){
      if(!line||line.startsWith('#'))continue;const [title,year]=line.split('\t');if(line.includes('\t'))entry('series',title,year);
@@ -412,9 +434,10 @@ function parseSaimoFiles(files){
    }else if(current&&/^\d+\t\d+\t/.test(line)){
     const [s,e,version,links]=line.split('\t'), season=Number(s), episode=Number(e);
     if(season>100||episode<1||episode>5000)continue;
-    const streams=variants(links,version);if(!streams.length)continue;
-    const key=s+':'+e,ep=current._ep.get(key)||{id:current.id+':'+key,season,number:episode,title:'Episódio '+e,streams:[]};
-    append(ep.streams,streams);current._ep.set(key,ep);
+    const before={...rejected}, streams=variants(links,version), dropped=changes(before);
+    if(!streams.length&&!(options.includeUnplayable&&Object.keys(dropped).length))continue;
+    const key=season+':'+episode,ep=current._ep.get(key)||{id:current.id+':'+key,season,number:episode,title:'Episódio '+e,streams:[]};
+    append(ep.streams,streams);ep._rejected=mergeReasons(ep._rejected,dropped);current._ep.set(key,ep);
    }
   }
  }
@@ -441,7 +464,7 @@ function parseSaimoFiles(files){
   }
  }
  const items=Array.from(all.values()).flatMap(({_ep,...item})=>{
-  if(item.type==='movie')return item.streams.length?[item]:[];
+  if(item.type==='movie')return item.streams.length||options.includeUnplayable&&Object.keys(item._rejected||{}).length?[item]:[];
   const sm=new Map();for(const ep of _ep.values()){if(!sm.has(ep.season))sm.set(ep.season,[]);sm.get(ep.season).push(ep);}
   item.seasons=Array.from(sm,([number,episodes])=>({number,episodes:episodes.sort((a,b)=>a.number-b.number)})).sort((a,b)=>a.number-b.number);
   return item.seasons.length?[item]:[];
@@ -514,13 +537,13 @@ function normalize(raw,src,defaultType,base){
  function add(season,e){if(!Number.isInteger(season)||season<0||season>100)return;
    if(!seasonMap.has(season))seasonMap.set(season,[]);
    const ep=normalizeEpisode(e,season,base);if(ep)seasonMap.get(season).push(ep);}
- list(raw.seasons).forEach(s=>{if(!s||typeof s!=='object')return;const n=Number(s.number??s.season??s.season_number);if(Number.isInteger(n)&&n>=0&&n<=100&&!seasonMap.has(n))seasonMap.set(n,[]);list(s.episodes||s.videos).forEach(e=>add(n,e));});
- list(raw.videos||raw.episodes).forEach(e=>{if(e)add(Number(e.season??e.season_number),e);});
+ list(raw.seasons).forEach(s=>{if(!s||typeof s!=='object')return;const n=Number(s.number??s.season??s.season_number);if(Number.isInteger(n)&&n>=0&&n<=100&&!seasonMap.has(n))seasonMap.set(n,[]);list(s.episodes).concat(list(s.videos)).forEach(e=>add(n,e));});
+ list(raw.videos).concat(list(raw.episodes)).forEach(e=>{if(e)add(Number(e.season??e.season_number),e);});
  const genres=unique((Array.isArray(raw.genres)?raw.genres:typeof raw.genre==='string'?raw.genre.split(','):[]).map(g=>typeof g==='string'?g.trim():str(g?.name)).filter(Boolean),fold);
  const trailers=list(raw.trailerYouTubeIds).concat([raw.trailerYouTubeId],list(raw.trailers).map(t=>t?.source||t?.ytId),list(raw.trailerStreams).map(t=>t?.ytId)).filter(x=>typeof x==='string'&&/^[A-Za-z0-9_-]{11}$/.test(x));
  const cast=list(raw.cast||raw.actors).map(p=>typeof p==='string'?{name:p}:p&&{name:str(p.name),role:str(p.role||p.character),photo:webURL(p.photo||p.headshot||p.image,base)}).filter(p=>p?.name).slice(0,24);
  const seasons=Array.from(seasonMap,([number,episodes])=>({number,season:number,episodes:unique(episodes,e=>e.number).sort((a,b)=>a.number-b.number)})).sort((a,b)=>a.number-b.number);
- return {id:type==='live'?src+':'+id:id,type,source:src,title,originalTitle:str(raw.originalTitle),year:String(raw.year||raw.releaseInfo||raw.releaseDate||'').match(/\d{4}/)?.[0]||'',imdbId,tmdbId,
+ return {id:type==='live'?src+':'+id:id,type,source:src,title,originalTitle:str(raw.originalTitle||raw.original_title||raw.original_name),year:String(raw.year||raw.releaseInfo||raw.releaseDate||raw.release_date||raw.first_air_date||'').match(/\d{4}/)?.[0]||'',imdbId,tmdbId,
  poster:webURL(raw.poster||raw.posterUrl||raw.thumbnail,base), backdrop:webURL(raw.backdrop||raw.background||raw.backdropUrl,base),logo:webURL(raw.logo||raw.icon,base),synopsis:str(raw.synopsis||raw.description||raw.overview).slice(0,6000),
  genres,cast,trailerYouTubeId:trailers[0],trailerYouTubeIds:[...new Set(trailers)].slice(0,8),trailerUrl:webURL(raw.trailerUrl,base),seasonCount:seasons.length||num(raw.seasonCount),seasons,
  group:str(raw.group||raw.category,'Outros canais'),audioOnly:type==='live'&&(typ==='radio'||raw.audioOnly===true||raw.isRadio===true||/^(?:radios?|audio)$/.test(fold(raw.group||raw.category))),_raw:raw,_base:base,_sourceId:id};
@@ -867,18 +890,28 @@ async function metaTMDB(item,detail){
   trailerYouTubeIds:y,trailerYouTubeId:y[0]||'',seasonCount:item.seasonCount||num(d.number_of_seasons)};
 }
 function providerType(x){return str(x?._raw?.type,x?.type||'movie');}
+function resourceFor(cfg,name){return list(cfg.data.resources).find(x=>x===name||x?.name===name);}
+function allowResource(cfg,name,type){
+ const r=resourceFor(cfg,name), providerTypes=list(cfg.data.types), resourceTypes=list(r?.types);
+ return !!r&&(!providerTypes.length||providerTypes.includes(type))&&(!resourceTypes.length||resourceTypes.includes(type));
+}
+function prefixAllows(cfg,name,id,explicit=false){
+ const r=resourceFor(cfg,name);
+ const accepted=list(r?.idPrefixes).length?r.idPrefixes:list(cfg.data.idPrefixes);
+ return (!explicit&&!accepted.length)||accepted.some(p=>typeof p==='string'&&p&&id.startsWith(p));
+}
 function exactIDs(item,provider,cfg,mediaType){
- const ident=identity(item);
- const known=aliases.get(ident)?.get(provider);
+ const keys=identities(item);
+ const known=oneMatch(keys.map(k=>aliases.get(k)?.get(provider)).filter(Boolean),item);
  const own=item.source===provider?localFor(item):known;
  const complete=own?._raw||own?.source==='demo';
- const indexed=complete?own:localCatalog(cfg).flatMap(s=>s.items).find(x=>x.type===item.type&&(ident&&identity(x)===ident||item.source===provider&&x.id===item.id));
+ const rows=complete?[]:localCatalog(cfg).flatMap(s=>s.items);
+ const indexed=complete?own:rows.find(x=>x.type===item.type&&item.source===provider&&x.id===item.id)||oneMatch(rows,item);
  if(indexed)return {id:indexed._sourceId||indexed.id,item:remember(indexed)};
  if(own)return {id:own._sourceId||own.id,item:own};
- const imdb=str(item.imdbId||item.ids?.imdb||(/^tt\d+$/.test(item.id)?item.id:''));
- const declared=list(cfg.data.idPrefixes);const res=list(cfg.data.resources).find(r=>r&&typeof r==='object'&&r.name===mediaType);
- const accepted=list(res?.idPrefixes).length?res.idPrefixes:declared;
- if(imdb&&(!accepted.length||accepted.some(p=>imdb.startsWith(p))))return {id:imdb,item:null};
+ const imdb=imdbOf(item), tmdb=tmdbOf(item), ref='tmdb:'+tmdb;
+ if(imdb&&prefixAllows(cfg,mediaType,imdb))return {id:imdb,item:null};
+ if(tmdb&&prefixAllows(cfg,mediaType,ref,true))return {id:ref,item:null};
  return {id:'',item:null};
 }
 function declared(data,name){return list(data.resources).some(x=>x===name||x?.name===name);}
@@ -936,32 +969,49 @@ function format(raw,uri){
  if(/^audio(?:\/|$)/.test(hint)||/\.(?:mp3|aac|m4a|opus|oga|ogg|flac|wav)$/i.test(path))return 'audio';
  return hint||'video';
 }
-function streamsFrom(raws,base,provider){
- const items=[], disallowed=/\.(?:mkv|avi|torrent|zip|mpd)($|\?)/i;
- let omitted=0;
+function suppliedHeaders(v){
+ if(v==null||v===false||v==='')return false;
+ if(typeof v!=='object')return true;
+ return Object.values(v).some(x=>typeof x==='object'?suppliedHeaders(x):x!=null&&String(x)!=='');
+}
+function streamReason(r,url){
+ const raw=r.url||r.playbackUrl||r.streamUrl, hd=r.behaviorHints||{};
+ if(r.infoHash||r.magnet||/^magnet:/i.test(str(raw))||/\.torrent(?:$|[?#])/i.test(str(raw)))return 'torrent';
+ if(r.drm||r.license||r.licenseUrl||r.headers&&suppliedHeaders(r.headers)||suppliedHeaders(hd.proxyHeaders)||hd.notWebReady||r.notWebReady)return 'restricted';
+ if(r.externalUrl||r.ytId&&!raw)return 'external';
+ if(!url||url.includes('|'))return 'address';
+ if(/\.(?:mkv|avi|zip|mpd)$/i.test(new URL(url).pathname)||format(r,url)==='dash')return 'format';
+ return '';
+}
+function mergeReasons(a={},b={}){const out={...a};for(const [k,v] of Object.entries(b))out[k]=(out[k]||0)+v;return out;}
+function streamKey(x){return [x.provider||'',x.url,x.quality||'',x.audio||'',x.label||'',JSON.stringify(x.subtitles||[])].join('|');}
+function streamsFrom(raws,base,provider,rejected={}){
+ const items=[], reasons={...rejected};
  for(const x of list(raws)){
-  const r=typeof x==='string'?{url:x}:x;if(!r||typeof r!=='object'){omitted++;continue;}
-  const url=webURL(r.url||r.playbackUrl||r.streamUrl,base);
-  const hd=r.behaviorHints||{};
-  if(!url||disallowed.test(url)||format(r,url)==='dash'||r.drm||r.headers||hd.proxyHeaders||hd.notWebReady||r.infoHash||r.externalUrl){omitted++;continue;}
+  const r=typeof x==='string'?{url:x}:x;
+  if(!r||typeof r!=='object'){reasons.address=(reasons.address||0)+1;continue;}
+  const url=webURL(r.url||r.playbackUrl||r.streamUrl,base), reason=streamReason(r,url);
+  if(reason){reasons[reason]=(reasons[reason]||0)+1;continue;}
   const tt=str(r.quality)||(str((str(r.title)+' '+str(r.name)).match(/\b(4k|2160p|1080p|720p|480p)\b/i)?.[1]));
-  const tracks=list(r.subtitles||r.tracks).flatMap(t=>{
+  const tracks=list(r.subtitles).concat(list(r.tracks)).flatMap(t=>{
    if(!t||t.kind&&t.kind!=='subtitles'&&t.kind!=='captions')return [];
    const u=webURL(t.url||t.src,base);return u?[{url:u,lang:str(t.lang||t.srclang,'pt-BR'),label:str(t.label||t.name||t.lang,'Legenda')}]:[];
   });
-  items.push({id:str(r.id),url,format:format(r,url),audioOnly:r.audioOnly===true||r.isRadio===true,provider,quality:tt,audio:str(r.audio||r.language),subtitles:tracks});
+  items.push({id:str(r.id),url,format:format(r,url),audioOnly:r.audioOnly===true||r.isRadio===true,provider,quality:tt,audio:str(r.audio||r.language),
+   label:str(r.label||r.name||r.title).slice(0,120),subtitles:unique(tracks,x=>x.url+'|'+x.lang+'|'+x.label)});
  }
- return {items:unique(items,x=>x.provider+'|'+x.url),omitted};
+ const eligible=unique(items,streamKey), omitted=Object.values(reasons).reduce((a,n)=>a+n,0);
+ return {items:eligible,omitted,reasons,returned:list(raws).length+Object.values(rejected).reduce((a,n)=>a+n,0),duplicates:items.length-eligible.length};
 }
-function baseStreams(item,arg,episodeId){
- const raw=item?._raw||{};
- if(item?.type==='series'){
-   if(!positive(arg.episode)||arg.season==null)return [];
-   const ep=list(list(item.seasons).find(s=>s.number===Number(arg.season))?.episodes).find(e=>e.number===Number(arg.episode)||episodeId&&e.id===episodeId);
-   const row=ep?._raw||{};
-   return list(row.streams||row.sources).concat(row.url||row.streamUrl?[row]:[]);
- }
- return list(raw.streams||raw.sources).concat(raw.url||raw.streamUrl?[raw]:[]);
+function sameEpisode(item,arg){
+ if(item?.type!=='series'||!positive(arg.episode)||arg.season==null)return null;
+ const eps=list(list(item.seasons).find(s=>s.number===Number(arg.season))?.episodes);
+ return eps.find(e=>e.number===Number(arg.episode))||null;
+}
+function providerSourceRow(item,arg){return item?.type==='series'?sameEpisode(item,arg)?._raw||{}:item?._raw||{};}
+function baseStreams(item,arg){
+ const raw=providerSourceRow(item,arg);
+ return list(raw.streams).concat(list(raw.sources),raw.url||raw.playbackUrl||raw.streamUrl?[raw]:[]);
 }
 async function sources(arg){
  const picked=arg.item||arg, item=localFor(picked);
@@ -970,37 +1020,51 @@ async function sources(arg){
   return {items:[{id:item.id,provider:'Blender Foundation · CC BY 3.0',url,format:url===demoHLS?'hls':'video',quality:url===demoHLS?'Adaptativa':'MP4'}],errors:[]};
  }
  const result=await providers({},async cfg=>{
-   const known=exactIDs(item,cfg.id,cfg,'stream');let target=known.item;
+   let known=exactIDs(item,cfg.id,cfg,'stream'), target=known.item, metaError='';
    if(cfg.direct){
+    if((!target||target.source!=='saimo')&&item.type!=='live'&&cfg.direct.vod){
+     const snapshot=await saimoSnapshot(cfg.direct.vod);
+     target=oneMatch(snapshot.rows,item);
+    }
     const selected=target||item;
     if(selected.source!=='saimo')return {items:[],omitted:0};
     const loaded=selected.type==='live'?selected:await saimoLoadDetails(cfg,selected);
-    return streamsFrom(baseStreams(loaded,arg,arg.episodeId),cfg.uri,byId.saimo.name);
+    return streamsFrom(baseStreams(loaded,arg),cfg.uri,byId.saimo.name,providerSourceRow(loaded,arg)._rejected);
    }
-   if(!target&&known.id&&declared(cfg.data,'meta')&&item.type==='series'){
-    try{const r=await json(route(cfg,'meta','series',known.id));target=normalize(r.meta,cfg.id,'series',cfg.uri);}catch(_){}
+   if(!known.id&&item.type!=='live'&&/^\d{4}$/.test(str(item.year))){
+    const possible=list(cfg.data.catalogs).filter(c=>isCatalog(c)&&c.type===item.type&&(extras(c).has('search')||list(c.extraSupported).includes('search'))).slice(0,4);
+    const matches=await settledLimit(possible,c=>catalogSection(cfg,c,{query:str(item.title).slice(0,160),type:item.type},0),4);
+    target=oneMatch(matches.flatMap(r=>r.status==='fulfilled'?list(r.value?.items):[]),item);
+    if(target)known={id:target._sourceId||target.id,item:target};
    }
-   let all=baseStreams(target,arg,arg.episodeId);
-   if(!all.length&&target){
-     const exact=cfg.data.streams?.[target._sourceId||target.id];
-     all=item.type==='series'?list(exact?.[String(arg.season)+':'+String(arg.episode)]):list(exact);
+   const type=item.type==='live'?providerType(target||item):item.type;
+   if(known.id&&item.type==='series'&&!sameEpisode(target,arg)?.id&&allowResource(cfg,'meta',type)){
+    try{
+     const r=await json(route(cfg,'meta',type,known.id),{},90000);
+     const meta=normalize(r.meta||r.item,cfg.id,'series',cfg.uri);
+     if(meta?.type==='series'&&(meta._sourceId===known.id||identities(meta).some(k=>identities(item).includes(k))&&matchTitle(meta,item)))target=remember(meta);
+    }catch(e){metaError=providerIssue(e);}
    }
-   let id=known.id, type=providerType(target||item);
+   const maps=cfg.data.streams?.[target?._sourceId||target?.id||known.id];
+   let all=baseStreams(target,arg).concat(item.type==='series'?list(maps?.[String(arg.season)+':'+String(arg.episode)]):list(maps));
+   let id=known.id;
    if(item.type==='series'){
-    const row=target?.seasons?.find(s=>s.number===Number(arg.season))?.episodes?.find(e=>e.number===Number(arg.episode));
+    const row=sameEpisode(target,arg);
     if(row?.id)id=row.id;
-    else if(item.source===cfg.id&&str(arg.episodeId))id=str(arg.episodeId);
+    else if(item.source===cfg.id&&str(arg.episodeId)&&!/^local-saimo-/.test(str(arg.episodeId)))id=str(arg.episodeId);
     else if(/^tt\d+$/.test(known.id)&&positive(arg.episode)&&arg.season!=null&&Number.isInteger(Number(arg.season))&&Number(arg.season)>=0)id=known.id+':'+Number(arg.season)+':'+Number(arg.episode);
     else id='';
    }
-   if(id&&declared(cfg.data,'stream')){
-    try{const r=await json(route(cfg,'stream',type,id),{},12000);all=all.concat(list(r.streams||r.items));}
-    catch(e){return {...streamsFrom(all,cfg.uri,byId[cfg.id].name),error:explain(e)};}
+   if(id&&allowResource(cfg,'stream',type)){
+    try{const r=await json(route(cfg,'stream',type,id),{},12000,!!arg.refresh);all=all.concat(list(r.streams),list(r.items));}
+    catch(e){return {...streamsFrom(all,cfg.uri,byId[cfg.id].name),error:providerIssue(e)};}
    }
-   return streamsFrom(all,cfg.uri,byId[cfg.id].name);
+   const rows=streamsFrom(all,cfg.uri,byId[cfg.id].name);
+   return !id&&metaError?{...rows,error:metaError}:rows;
  });
  return {items:result.flatMap(r=>list(r.items)),errors:result.filter(r=>r.error).map(r=>({provider:r.provider,message:r.error})),
-   providers:Object.fromEntries(result.map(r=>[r.provider,{status:r.error?'error':r.items?.length?'ok':'noMatch',omitted:r.omitted||0}]))};
+   providers:Object.fromEntries(result.map(r=>[r.provider,{status:r.error?(r.items?.length?'partial':'error'):r.items?.length?'ok':r.omitted?'unsupported':'noMatch',
+      omitted:r.omitted||0,reasons:r.reasons||{},returned:r.returned||0,compatible:r.items?.length||0,duplicates:r.duplicates||0}]))};
 }
 function guideItems(value){return Array.isArray(value)?value:list(value?.items||value?.programs);}
 function epgOut(raw){
