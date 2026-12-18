@@ -19,3 +19,10 @@ As fontes Inter e Barlow são redistribuídas com suas licenças SIL OFL neste d
 ## Estado da integração web
 
 O código desta versão foi testado com fontes de demonstração e catálogos de teste. As verificações dos endereços conhecidos de Saimo e Fênix Flix para o uso em GitHub Pages voltaram com HTTP 403. Não estão configurados no código. Para a produção, configure um catálogo autorizado do provedor em JSON ou Stremio, em HTTPS, que permita acesso de `https://angelmo55.github.io`, conforme [DATA-FORMATS.md](DATA-FORMATS.md). O APK original não foi afetado.
+
+### Importação local e teste de conexão
+
+A tela de configuração consegue testar a resposta do catálogo antes de salvar.
+O perfil Saimo também pode importar arquivos autorizados Saimo e M3U neste
+navegador, incluindo EPG local; não é uma integração com o proxy protegido do
+Saimo. Consulte [DATA-FORMATS.md](DATA-FORMATS.md) para o formato e os limites.

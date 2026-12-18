@@ -67,18 +67,204 @@ async function json(url,opts={},ttl=45000,refresh=false){
   network.set(key,{job,expires:Date.now()+ttl});return job;
 }
 function explain(e){return /^HTTP \d{3}$/.test(e?.message)?e.message:e?.message?.startsWith('Arquivo acima')?e.message:'Sem acesso pelo navegador. Confira o endereço e se o provedor permite CORS.';}
-async function setup(id,refresh){
-  const uri=webURL(state.config[id]);if(!uri)return null;
+/* Local, documented Saimo files; never upload playlist text or resolve restricted metadata. */
+function parseSaimoFiles(files){
+ const clean=s=>String(s||'').replace(/^\uFEFF/,'');
+ const lines=t=>clean(t).split(/\r?\n/);
+ const filesByName=new Map(files.map(f=>[f.name.toLowerCase(),clean(f.text)]));
+ const id=(kind,key)=>{
+  let a=2166136261,b=0x811c9dc5;
+  for(let i=0;i<key.length;i++){const c=key.charCodeAt(i);a=Math.imul(a^c,16777619);b=Math.imul(b^c,1597334677);}
+  return 'local-saimo-'+kind+'-'+(a>>>0).toString(36)+(b>>>0).toString(36);
+ };
+ const years=t=>str(t).match(/\((\d{4})\)\s*$/)?.[1]||'';
+ const titleFold=t=>fold(str(t)).replace(/\s+(?:f?hd|4k|sd)\s*$/i,'').trim();
+ const channels=new Map(), all=new Map(), bases=new Map(), hints=new Map(), epg={};
+ let skipped=0;
+ function playable(input){
+   const url=webURL(str(input));
+   if(!url||/[|]/.test(url)||/\.(?:mpd|ts|mkv|avi|zip|torrent)$/i.test(new URL(url).pathname)){skipped++;return '';}
+   return url;
+ }
+ function clip(row){
+   if(!row)return null;const url=row.blocked?(skipped++,''):playable(row.url);
+   return url?{url,quality:str(row.quality),audio:str(row.audio),label:str(row.label)}:null;
+ }
+ function append(target,variants){const known=new Set(target.map(x=>x.url));variants.forEach(x=>{if(x&&!known.has(x.url)){target.push(x);known.add(x.url);}});}
+ function channel(raw){
+  const name=str(raw.title).slice(0,160);if(!name||!raw.streams.length)return;
+  const key=titleFold(name), item=channels.get(key)||{id:id('live',key),type:'live',title:name,group:str(raw.group)||'Outros canais',logo:webURL(str(raw.logo)),epgId:str(raw.epgId),streams:[]};
+  if(!item.logo)item.logo=webURL(str(raw.logo));
+  if(!item.epgId)item.epgId=str(raw.epgId);
+  append(item.streams,raw.streams);channels.set(key,item);
+ }
+ function parseCatalog(txt){
+  let c=null,s=null;
+  function put(){if(c){const x=clip(s);if(x)c.streams.push(x);channel(c);}s=null;}
+  for(const line of lines(txt)){
+    const m=line.match(/^\s*([\p{L}-]+)\s*:\s*(.+)$/u);if(!m)continue;
+    const k=fold(m[1]),v=m[2].trim();
+    if(k==='canal'){put();c={title:v,streams:[]};}
+    else if(c){
+     if(k==='fonte'){if(s){const x=clip(s);if(x)c.streams.push(x);}s={url:v};}
+     else if(k==='logo')c.logo=v;
+     else if(k==='categoria')c.group=v;
+     else if(s&&k==='nome')s.label=v;
+     else if(s&&k==='qualidade')s.quality=v;
+     else if(s&&['referer','agente','chave','licenca','drm'].includes(k))s.blocked=true;
+    }
+  }
+  put();
+ }
+ function parseM3U(txt){
+  let row=null;
+  for(const raw of lines(txt)){
+    const line=raw.trim();if(!line)continue;
+    if(/^#EXTINF\s*:/i.test(line)){
+      let csv=-1,quoted=false;
+      for(let i=0;i<line.length;i++){if(line[i]==='"')quoted=!quoted;else if(line[i]===','&&!quoted){csv=i;break;}}
+      if(csv<0) {row=null;continue;}
+      const attrs=Object.fromEntries([...line.slice(0,csv).matchAll(/([\w-]+)\s*=\s*"([^"]*)"/g)].map(m=>[m[1].toLowerCase(),m[2]]));
+      row={title:line.slice(csv+1).trim()||attrs['tvg-name'],group:attrs['group-title'],logo:attrs['tvg-logo'],epgId:attrs['tvg-id'],blocked:Object.keys(attrs).some(k=>/license|drm|http-(referer|user-agent)/i.test(k))};
+    }else if(row&&/^#EXTGRP:/i.test(line))row.group=line.split(':').slice(1).join(':').trim();
+    else if(row&&/^#(?:EXTVLCOPT|KODIPROP|EXTHTTP):/i.test(line))row.blocked=true;
+    else if(row&&line[0]!=='#'){
+      const x=clip({url:line,blocked:row.blocked});if(x)channel({...row,streams:[x]});row=null;
+    }
+  }
+ }
+ function variants(txt,mode){
+  const audio=/^dub$/i.test(mode)?'Dublado':/^leg$/i.test(mode)?'Legendado':'';
+  return String(txt||'').split(',').flatMap(piece=>{
+    const f=piece.trim(), rel=f.match(/^(\d{1,4}):([a-z0-9_.\/-]+)$/i);
+    let raw=f;
+    if(rel){
+      const base=bases.get(rel[1]), file=rel[2];
+      if(!base||file.startsWith('/')||file.split('/').some(x=>x==='..'||x==='.'||x==='')){skipped++;return [];}
+      raw=new URL(/\.[a-z0-9]{2,5}$/i.test(file.split('/').at(-1))?file:file+'.mp4',base).href;
+    }
+    const x=clip({url:raw,audio});return x?[x]:[];
+  });
+ }
+ function entry(kind,t,y){
+   const title=str(t).slice(0,200), year=/^\d{4}$/.test(str(y))?str(y):years(title);
+   if(!title)return null;
+   const name=title.replace(/\s+\(\d{4}\)\s*$/,'').trim(),key=kind+':'+fold(name)+':'+year;
+   if(!all.has(key))all.set(key,{id:id(kind,key),title:name,year,type:kind,streams:[],seasons:[],_ep:new Map()});
+   const item=all.get(key);
+   hints.set(kind+':'+fold(title),item);
+   if(!hints.has(kind+':'+fold(name)))hints.set(kind+':'+fold(name),item);
+   return item;
+ }
+ const byType=k=>k==='f'?'movie':/^[sad]$/.test(k)?'series':'';
+ for(const line of lines(filesByName.get('indice.txt'))){
+   const m=line.match(/^base:\s+(\d{1,4})\s+(https:\/\/\S+\/)\s*$/i);
+   if(m&&webURL(m[2]))bases.set(m[1],webURL(m[2]));
+ }
+ const catalogue=filesByName.get('catalogo.txt');if(catalogue)parseCatalog(catalogue);
+ for(const [name,txt] of filesByName){
+   if(/\.m3u8?$/.test(name)||name==='canais.txt'&&/^\s*#EXTM3U/i.test(txt))parseM3U(txt);
+   if(/^filmes-[a-z#]\.txt$/.test(name))for(const line of lines(txt)){
+     if(!line||line.startsWith('#'))continue;
+     const [title,...fields]=line.split('\t'), streams=[];
+     for(const field of fields){const eq=field.indexOf('=');if(eq>0)append(streams,variants(field.slice(eq+1),field.slice(0,eq)));}
+     if(streams.length){const x=entry('movie',title);if(x)append(x.streams,streams);}
+   }
+   if(/^series-[a-z#]\.txt$/.test(name))for(const line of lines(txt)){
+     if(!line||line.startsWith('#'))continue;const [title,year]=line.split('\t');if(line.includes('\t'))entry('series',title,year);
+   }
+ }
+ for(const [name,txt] of filesByName){
+  if(!/^series-[a-z#]-\d+\.txt$/.test(name)&&!/^links-(animes|doramas)\.txt$/.test(name))continue;
+  let current=null;
+  for(const line of lines(txt)){
+   if(line.startsWith('@')){
+    const [title,year,tmdbId]=line.slice(1).split('\t');current=entry('series',title,year);
+    if(current&&/^\d+$/.test(tmdbId||''))current.tmdbId=tmdbId;
+    if(current&&name.startsWith('links-'))current.genres=[name.includes('anime')?'Anime':'Dorama'];
+   }else if(current&&/^\d+\t\d+\t/.test(line)){
+    const [s,e,version,links]=line.split('\t'), season=Number(s), episode=Number(e);
+    if(season>100||episode<1||episode>5000)continue;
+    const streams=variants(links,version);if(!streams.length)continue;
+    const key=s+':'+e,ep=current._ep.get(key)||{id:current.id+':'+key,season,number:episode,title:'Episódio '+e,streams:[]};
+    append(ep.streams,streams);current._ep.set(key,ep);
+   }
+  }
+ }
+ let artBase='';
+ for(const line of lines(filesByName.get('fichas.txt'))){
+  if(/^capa:/i.test(line)){artBase=webURL(str(line.slice(5)));continue;}
+  if(!line||line.startsWith('#'))continue;
+  const [t,title,tmdbId,poster,genres]=line.split('\t'), kind=byType(t), x=hints.get(kind+':'+fold(title));
+  if(!x)continue;
+  if(/^\d+$/.test(tmdbId||''))x.tmdbId=tmdbId;
+  const image=webURL(poster)||(artBase&&poster?.startsWith('/')?webURL(artBase.replace(/\/$/,'')+poster):'');
+  if(image)x.poster=image;
+  if(genres)x.genres=[...new Set(list(x.genres).concat(genres.split(',').map(s=>str(s)).filter(Boolean)))];
+ }
+ const guide=filesByName.get('epg.json')||filesByName.get('epg-leve.json');
+ if(guide){
+  let g;try{g=JSON.parse(guide).g;}catch(_){throw Error('Guia EPG inválido. Selecione um epg.json do formato Saimo.');}
+  if(!g||typeof g!=='object'||Array.isArray(g))throw Error('Guia EPG inválido. Selecione um epg.json do formato Saimo.');
+  const map=new Map();for(const line of lines(filesByName.get('guia.txt'))){const [_,name,code]=line.split('\t');if(name&&code)map.set(titleFold(name),str(code));}
+  for(const [key,channel] of channels){
+   const code=map.get(key)||channel.epgId||key.replace(/\s+/g,'-');
+   const raw=Object.hasOwn(g,code)?g[code]:[];
+   epg[channel.id]=list(raw).slice(0,400).map(r=>Array.isArray(r)?{start:r[0],end:r[1],title:r[2],synopsis:r[3]}:r);
+  }
+ }
+ const items=Array.from(all.values()).flatMap(({_ep,...item})=>{
+  if(item.type==='movie')return item.streams.length?[item]:[];
+  const sm=new Map();for(const ep of _ep.values()){if(!sm.has(ep.season))sm.set(ep.season,[]);sm.get(ep.season).push(ep);}
+  item.seasons=Array.from(sm,([number,episodes])=>({number,episodes:episodes.sort((a,b)=>a.number-b.number)})).sort((a,b)=>a.number-b.number);
+  return item.seasons.length?[item]:[];
+ });
+ if(channels.size>100000||items.length>100000)throw Error('Limite de 100 mil canais ou títulos. Nenhum item foi importado.');
+ if(!channels.size&&!items.length)throw Error('Nenhuma fonte HTTPS compatível. Selecione catalogo.txt, M3U ou os arquivos de filmes e séries completos.');
+ return {data:{items,channels:[...channels.values()],epg},counts:{channels:channels.size,movies:items.filter(x=>x.type==='movie').length,series:items.filter(x=>x.type==='series').length,skipped}};
+}
+let idb, importedData;
+function localRecord(mode,value){
+ if(!window.indexedDB)return Promise.reject(Error('Este navegador não permite armazenar a lista local.'));
+ if(!idb)idb=new Promise((resolve,reject)=>{
+  const req=window.indexedDB.open('cena-web-dados-locais',1);
+  req.onupgradeneeded=()=>req.result.createObjectStore('listas');
+  req.onsuccess=()=>resolve(req.result);
+  req.onerror=req.onblocked=()=>{idb=null;reject(Error('Não foi possível abrir o armazenamento local.'));};
+ });
+ return idb.then(db=>new Promise((resolve,reject)=>{
+  const tx=db.transaction('listas',mode==='get'?'readonly':'readwrite'), os=tx.objectStore('listas');
+  const req=mode==='get'?os.get('saimo'):mode==='put'?os.put(value,'saimo'):os.delete('saimo');
+  tx.oncomplete=()=>resolve(req.result);
+  tx.onerror=tx.onabort=()=>reject(Error('Não foi possível guardar a lista neste navegador.'));
+ }));
+}
+function providerConfigured(id){return !!state.config[id]||id==='saimo'&&!!state.localSaimo;}
+function providerIssue(e){
+ if(e?.name==='SyntaxError')return 'A resposta não é um catálogo JSON. Verifique o endereço do manifesto.';
+ if(/^Exportação|^Use um manifesto|^Não foi possível abrir o armazenamento|^O navegador não permitiu|^A lista local/.test(e?.message||''))return e.message;
+ return explain(e);
+}
+async function remoteSetup(id,uri,refresh){
+  if(!uri)return null;
   const data=await json(uri,{},120000,refresh);
-  if(!data||typeof data!=='object')throw Error('Formato inválido.');
-  if(data.format==='saimo-authorized-v1'||data.legacyFull)throw Error('Exportação TXT não suportada na versão web. Importe o catálogo autorizado em JSON.');
-  if(!Array.isArray(data)&&!['catalogs','items','sections','channels','streams','episodes','epg'].some(k=>Object.hasOwn(data,k)))throw Error('Use um manifesto Stremio ou um catálogo JSON autorizado.');
+  if(!data||typeof data!=='object')throw Error('Use um manifesto Stremio ou um catálogo JSON autorizado.');
+  if(data.format==='saimo-authorized-v1'||data.legacyFull)throw Error('Exportação TXT remota não suportada. Importe os arquivos da sua lista autorizada.');
+  if(!Array.isArray(data)&&!['catalogs','items','sections','channels','streams','episodes','epg','resources'].some(k=>Object.hasOwn(data,k)))throw Error('Use um manifesto Stremio ou um catálogo JSON autorizado.');
   return {uri,data,id};
 }
+async function setup(id,refresh){
+  if(id==='saimo'&&state.localSaimo){
+   if(!importedData)importedData=await localRecord('get');
+   if(!importedData)throw Error('A lista local não foi encontrada. Importe novamente nos ajustes.');
+   return {uri:document.baseURI,data:importedData,id};
+  }
+  return remoteSetup(id,webURL(state.config[id]),refresh);
+}
 async function providers(arg,job){
- return Promise.all(boxes.filter(p=>state.config[p.id]&&(!arg.source||arg.source===p.id)).map(async p=>{
+ return Promise.all(boxes.filter(p=>providerConfigured(p.id)&&(!arg.source||arg.source===p.id)).map(async p=>{
    try {const cfg=await setup(p.id,!!arg.refresh);return {provider:p.id,...await job(cfg)};}
-   catch(e){return {provider:p.id,error:/^Exportação|^Use um manifesto/.test(e.message)?e.message:explain(e)};}
+   catch(e){return {provider:p.id,error:providerIssue(e)};}
  }));
 }
 function normalizeEpisode(raw,season,base){
@@ -153,7 +339,7 @@ function localCatalog(cfg){
 }
 async function remoteCatalog(arg,phase){
  const all=await providers(arg,async cfg=>{
-  const page=limit(arg.page,1,1200);
+  const page=limit(arg.page,1,10000);
   let c=list(cfg.data.catalogs).filter(isCatalog).filter(x=>!arg.type||arg.type===x.type||arg.type==='live'&&/^(live|tv|channel)$/.test(x.type));
   if(arg.shelf)c=c.filter(x=>x.id===arg.shelf);
   const shelves=unique(c.map(x=>({id:x.id,name:str(x.name,x.id),title:str(x.name,x.id)})),x=>x.id);
@@ -212,33 +398,101 @@ function collapse(items){const seen=new Map();items.forEach(x=>{const k=identity
 function localEntry(e){
  const {seasons,_raw,_base,...safe}=e;return safe;
 }
-function markConfigured(){return boxes.map(p=>({...p,configured:!!state.config[p.id]}));}
+function markConfigured(){return boxes.map(p=>({...p,configured:providerConfigured(p.id),local:p.id==='saimo'&&state.localSaimo||null}));}
 function settings(){return {providers:markConfigured(),tmdbConfigured:!!state.config.tmdb};}
+function clearSources(){network.clear();found.clear();aliases.clear();livePaging.clear();liveViews.clear();}
+async function validateConnection(id,address){
+ const cfg=await remoteSetup(id,address,true), offered=list(cfg.data.catalogs).filter(isCatalog);
+ const sample=offered.find(c=>!list(c.extraRequired).length&&!list(c.extra).some(e=>e.isRequired));
+ if(sample){const data=await json(route(cfg,'catalog',sample.type,sample.id),{},45000,true);
+  if(!Array.isArray(data?.metas)&&!Array.isArray(data?.items))throw Error('Use um manifesto Stremio ou um catálogo JSON autorizado.');
+  return {type:'manifest',sample:list(data.metas||data.items).length};
+ }
+ return {type:offered.length||declared(cfg.data,'stream')?'manifest':'json'};
+}
 function configForm(arg){
- const id=arg.provider, tmdb=id==='tmdb', p=byId[id];if(!tmdb&&!p)return Promise.resolve({ok:false});
+ const id=arg.provider, tmdb=id==='tmdb', p=byId[id], saimo=id==='saimo';if(!tmdb&&!p)return Promise.resolve({ok:false});
  return new Promise((resolve,reject)=>{
   const name=tmdb?'TMDB':p.name;
   const dlg=document.createElement('dialog');dlg.className='web-settings-dialog';
   const form=document.createElement('form'), title=document.createElement('h2'), help=document.createElement('p'), input=document.createElement('input'), status=document.createElement('p'), controls=document.createElement('div');
   title.textContent='Configurar '+name;
-  help.textContent=tmdb?'Informe sua chave de API ou token de leitura do TMDB. O navegador guarda localmente; a chave não é incluída na página pública.':'Informe um catálogo JSON ou manifesto Stremio autorizado por '+name+' (HTTPS e CORS). Endereços não são publicados. A versão web não lê exportações TXT do aplicativo Android.';
+  help.textContent=tmdb?'Informe sua chave de API ou token de leitura do TMDB. O navegador guarda localmente; a chave não é incluída na página pública.':'Informe um catálogo JSON ou manifesto Stremio autorizado por '+name+' (HTTPS e CORS). O Cena verifica o acesso deste navegador antes de salvar.';
   input.className='field'; input.type='password';input.maxLength=5000;input.autocomplete='off';input.spellcheck=false;
   input.setAttribute('aria-label',tmdb?'Chave ou token TMDB':'Endereço autorizado HTTPS');input.placeholder=tmdb?'Chave ou token de leitura':'https://…/manifest.json';
   if(state.config[id])input.placeholder='Digite um valor novo para substituir';
   status.setAttribute('role','status');status.className='viewer-error';
   controls.className='controls';
   const cancel=document.createElement('button'), remove=document.createElement('button'), submit=document.createElement('button');
-  cancel.type=remove.type='button';submit.type='submit';cancel.textContent='Cancelar';remove.textContent='Remover';submit.textContent='Salvar';cancel.className=remove.className='btn';submit.className='btn primary';remove.disabled=!state.config[id];
-  controls.append(cancel,remove,submit);form.append(title,help,input,status,controls);dlg.append(form);document.body.append(dlg);
-  dlg.addEventListener('close',()=>{input.value='';dlg.remove();resolve(settings());},{once:true});
+  cancel.type=remove.type='button';submit.type='submit';cancel.textContent='Cancelar';remove.textContent='Remover';submit.textContent=tmdb?'Salvar':'Testar e salvar';cancel.className=remove.className='btn';submit.className='btn primary';remove.disabled=tmdb?!state.config[id]:!providerConfigured(id);
+  let importing=null,fileInput=null;
+  controls.append(cancel,remove,submit);form.append(title,help,input,status,controls);
+  if(saimo){
+   const local=document.createElement('section'), summary=document.createElement('button'), hint=document.createElement('p');
+   local.id='saimo-import-fields';local.hidden=true;summary.type='button';summary.className='btn';
+   summary.textContent='Importar lista Saimo ou M3U';summary.setAttribute('aria-expanded','false');summary.setAttribute('aria-controls',local.id);
+   summary.onclick=()=>{local.hidden=!local.hidden;summary.setAttribute('aria-expanded',String(!local.hidden));};
+   const saved=state.localSaimo;
+   hint.textContent=(saved?saved.channels+' canais, '+saved.movies+' filmes e '+saved.series+' séries importados. '+(saved.skipped?saved.skipped+' fontes incompatíveis ignoradas. ':''):'')+'Escolha os arquivos da sua lista autorizada juntos. A lista fica neste navegador e substitui a anterior.';
+   fileInput=document.createElement('input');fileInput.type='file';fileInput.multiple=true;fileInput.accept='.txt,.m3u,.m3u8,.json';fileInput.className='field';fileInput.setAttribute('aria-label','Arquivos da lista Saimo');
+   importing=document.createElement('button');importing.type='button';importing.className='btn';importing.textContent='Importar arquivos';importing.disabled=true;
+   fileInput.onchange=()=>{importing.disabled=!fileInput.files.length;};
+   local.append(hint,fileInput,importing);form.append(summary,local);
+  }
+  dlg.append(form);document.body.append(dlg);
+  let finished=false,inCommit=false;
+  dlg.addEventListener('cancel',e=>{if(inCommit)e.preventDefault();});
+  dlg.addEventListener('close',()=>{finished=true;input.value='';if(fileInput)fileInput.value='';dlg.remove();resolve(settings());},{once:true});
   cancel.onclick=()=>dlg.close();
-  function changed(value){const last=state.config[id]; if(value)state.config[id]=value;else delete state.config[id];
-   try{save();network.clear();found.clear();aliases.clear();livePaging.clear();liveViews.clear();dlg.close();}
-   catch(_){if(last)state.config[id]=last;else delete state.config[id];status.textContent='O navegador não permitiu salvar essa configuração.';}}
-  remove.onclick=()=>changed('');
-  form.onsubmit=e=>{
+  function busy(is,msg=''){submit.disabled=is;remove.disabled=is||(tmdb?!state.config[id]:!providerConfigured(id));if(importing)importing.disabled=is||!fileInput.files.length;
+   if(fileInput)fileInput.disabled=is;status.textContent=msg;}
+  async function changed(value,newImport){
+   inCommit=true;cancel.disabled=true;
+   try{
+    const old=state.config[id], oldLocal=saimo?state.localSaimo:null, oldData=oldLocal?(importedData||await localRecord('get')):undefined;
+    if(newImport)await localRecord('put',newImport.data);
+    else if(oldLocal)await localRecord('delete');
+    if(newImport){
+      state.localSaimo=newImport.counts;importedData=newImport.data;delete state.config[id];
+    }else{
+      if(saimo){delete state.localSaimo;importedData=undefined;}
+      if(value)state.config[id]=value;else delete state.config[id];
+    }
+    try{save();}
+    catch(e){
+     if(old)state.config[id]=old;else delete state.config[id];
+     if(saimo){
+      if(oldLocal)state.localSaimo=oldLocal;else delete state.localSaimo;importedData=oldData;
+      if(oldData)await localRecord('put',oldData).catch(()=>{});
+      else if(newImport)await localRecord('delete').catch(()=>{});
+     }
+     throw Error('O navegador não permitiu salvar essa configuração.');
+    }
+    clearSources();if(!finished)dlg.close();
+   }finally{inCommit=false;cancel.disabled=false;}
+  }
+  remove.onclick=async()=>{busy(true,'Removendo…');try{await changed('');}catch(e){if(!finished)busy(false,e.message);}};
+  if(importing)importing.onclick=async()=>{
+   const files=Array.from(fileInput.files);
+   if(!files.length)return;
+   if(files.length>220||files.reduce((a,f)=>a+f.size,0)>48*1024**2){busy(false,'O limite é 220 arquivos e 48 MB por importação.');return;}
+   busy(true,'Lendo arquivos locais…');
+   try{
+    const read=await Promise.all(files.map(async f=>({name:f.name,text:await f.text()})));
+    if(finished)return;
+    const parsed=parseSaimoFiles(read);
+    if(parsed.counts.skipped)status.textContent=parsed.counts.skipped+' fontes incompatíveis foram ignoradas.';
+    await changed('',parsed);
+   }catch(e){if(!finished)busy(false,e.message||'Não foi possível importar a lista.');}
+  };
+  form.onsubmit=async e=>{
    e.preventDefault();const v=input.value.trim();const safe=tmdb?(/^[A-Za-z0-9_.-]{20,600}$/.test(v)?v:''):webURL(v);
-   if(!safe){status.textContent=tmdb?'Formato da chave inválido.':'Use um endereço HTTPS válido.';input.focus();return;}changed(safe);
+   if(!safe){status.textContent=tmdb?'Formato da chave inválido.':'Use um endereço HTTPS válido.';input.focus();return;}
+   busy(true,tmdb?'Salvando…':'Testando a conexão neste navegador…');
+   try{
+    if(!tmdb)await validateConnection(id,safe);
+    if(!finished)await changed(safe);
+   }catch(error){if(!finished)busy(false,tmdb?error.message:providerIssue(error));}
   };
   if(typeof dlg.showModal==='function'){dlg.showModal();input.focus();}else {dlg.remove();reject(Error('Este navegador não oferece a tela de configuração.'));}
  });
@@ -462,9 +716,9 @@ function groups(rows){
 async function live(arg){
  // JSON is cached; do not reload channel rows or guide for each move in the list.
  const gathered=await remoteCatalog({type:'live',page:arg.page},'live'), clean=gathered.flatMap(p=>list(p.rows));
- const rows=clean.concat(demoChannel);
+ const rows=clean.length?clean:[demoChannel];
  const filtered=rows.filter(x=>(!arg.group||arg.group==='all'||fold(x.group)===arg.group)&&(!arg.query||fold(x.title).includes(fold(arg.query))));
- const page=limit(arg.page,1,1200), k=[fold(arg.group),fold(arg.query)].join('|');
+ const page=limit(arg.page,1,10000), k=[fold(arg.group),fold(arg.query)].join('|');
  if(liveViews.size>=80&&!liveViews.has(k))liveViews.delete(liveViews.keys().next().value);
  const seen=page>1&&liveViews.has(k)?liveViews.get(k):new Set();
  const available=filtered.filter(x=>!seen.has(stable(x))), portion=available.slice(0,100);
@@ -478,14 +732,15 @@ async function home(arg){
  const demo={key:'demo',title:'Amostras de reprodução',items:demos.map(decorate)};
  const favorites=Object.values(user().favorites).map(x=>({...x,favorite:true}));
  const continued=Object.values(user().progress).reverse().filter(x=>x.progress>.006&&x.progress<.95).slice(0,30);
- const sections=vod.concat([demo,{key:'favorites',title:'Minha lista',items:favorites},{key:'continue',title:'Continuar assistindo',items:continued}]);
- const spotlight=collapse(vod.flatMap(s=>s.items).concat(demo.items)).slice(0,10);
- return {sections,hero:spotlight,notice:notes[0]||'',requiresSources:!boxes.some(p=>state.config[p.id]),favorites,continueWatching:continued};
+ const mainShelves=vod.length?vod:[demo];
+ const sections=mainShelves.concat([{key:'favorites',title:'Minha lista',items:favorites},{key:'continue',title:'Continuar assistindo',items:continued}]);
+ const spotlight=collapse(mainShelves.flatMap(s=>s.items)).slice(0,10);
+ return {sections,hero:spotlight,notice:notes[0]||'',requiresSources:!boxes.some(p=>providerConfigured(p.id)),favorites,continueWatching:continued};
 }
 async function search(arg){
- const g=await remoteCatalog(arg,'search'), p=limit(arg.page,1,1200);
+ const g=await remoteCatalog(arg,'search'), p=limit(arg.page,1,10000);
  const base=g.flatMap(r=>list(r.sections)).flatMap(s=>list(s.items)).filter(x=>x.type!=='live');
- if(!arg.source&&p===1)base.push(...demos.filter(x=>matches(x,arg)));
+ if(!arg.source&&p===1&&!boxes.some(x=>providerConfigured(x.id)))base.push(...demos.filter(x=>matches(x,arg)));
  const offsets=Object.assign({},...g.map(r=>r.offsets||{}));
  const catalogs=Object.fromEntries(g.map(r=>[r.provider,{status:r.error?'error':r.errors?.length?'partial':'ok',exposedShelves:list(r.shelves).map(x=>({key:x.id,title:x.title})),complete:!list(r.shelves).length&&!r.error,matched:r.total||0}]));
  const notes=g.flatMap(r=>r.errors||r.error&&[r.error]||[]);
@@ -533,4 +788,5 @@ const handler={viewerProfiles:profiles, settings, configure:configForm, home, se
 ['play','liveTune','liveStop','liveRect','liveProgram'].forEach(m=>handler[m]=a=>media(m,a));
 window.CenaWebStore={saveProgress,positionFor:key=>Number(user().positions[key])||0};
 window.CenaAdapter=handler;
+window.CenaSaimoFormat={parse:parseSaimoFiles,validateConnection};
 }());

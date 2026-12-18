@@ -112,8 +112,44 @@ test('Stremio catalog pagination and remote details/episodes with TMDB pt-BR fal
 });
 test('player gets only local adapter resolver; unsupported native export reports limitation',async()=>{
  const {adapter,window}=instance(()=>({format:'saimo-authorized-v1'}),state({saimo:'https://saimo.invalid/manifest.json'}));
- assert.match((await adapter.home({})).notice,/Exportação TXT não suportada/);
+ assert.match((await adapter.home({})).notice,/Exportação TXT remota não suportada/);
  window.CenaWebPlayer={request:async(method,args,resolve)=>({method,candidate:(await resolve('sources',{item:args.item})).items[0]})};
  const tune=await adapter.liveTune({item:(await adapter.live({page:1})).items[0]});
  assert.equal(tune.method,'liveTune');assert.equal(tune.candidate.format,'hls');
+});
+test('local Saimo files and M3U merge authorized HLS, episode variants, covers and compact EPG',()=>{
+ const {window,calls}=instance(()=>{throw Error('no fetch allowed')},state());
+ const fixture=[
+  {name:'catalogo.txt',text:'canal: Canal Local HD\nlogo: https://owner.invalid/logo.png\ncategoria: Cinema\nfonte: https://owner.invalid/show.m3u8\nnome: Principal\nfonte: https://owner.invalid/protected.m3u8\nreferer: https://blocked.invalid\nfonte: https://owner.invalid/show.mpd\nchave: IgnoreThisFixture\n'},
+  {name:'canais.txt',text:'#EXTM3U\n#EXTINF:-1 tvg-id="local" group-title="Cinema",Canal Local\nhttps://owner.invalid/reserve.m3u8\n#EXTINF:-1,Não deve vazar\n#EXTVLCOPT:http-user-agent=secret\nhttps://owner.invalid/blocked.m3u8\n'},
+  {name:'guia.txt',text:'meuguia\tCanal Local\tlocal'},
+  {name:'epg.json',text:JSON.stringify({v:1,g:{local:[[Math.floor(now/1000)-60,Math.floor(now/1000)+60,'Programa real da amostra','Sinopse']]}})},
+  {name:'indice.txt',text:'base: 0 https://owner.invalid/filmes/\nbase: 1 https://owner.invalid/series/\nA\t1\t1\t0'},
+  {name:'filmes-A.txt',text:'A história (2026)\tdub=0:11\tdub=http://owner.invalid/insecure.mp4\tleg=https://owner.invalid/history-en.mp4'},
+  {name:'series-A.txt',text:'A série\t2024\t0\t3'},
+  {name:'series-A-0.txt',text:'@A série\t2024\n1\t2\tdub\t1:season1/episode2\n1\t2\tleg\thttps://owner.invalid/episode2-leg.mp4\n1\t1\tdub\t1:episode1.mp4\n1\t3\tleg\t1:../blocked.mp4'},
+  {name:'fichas.txt',text:'capa: https://image.tmdb.org/t/p/w342\nf\tA história (2026)\t123\t/story.jpg\tAção,Comédia'},
+  {name:'restritos.txt',text:'canal: Restrito não importado\nfonte: https://owner.invalid/restricted.m3u8'}
+ ];
+ const {data,counts}=window.CenaSaimoFormat.parse(fixture);
+ assert.equal(calls.length,0);assert.equal(counts.channels,1);assert.equal(counts.movies,1);assert.equal(counts.series,1);assert.ok(counts.skipped>=4);
+ assert.equal(data.channels[0].streams.length,2);assert.equal(data.channels[0].streams[0].label,'Principal');
+ assert.equal(data.epg[data.channels[0].id][0].title,'Programa real da amostra');
+ assert.equal(data.items[0].poster,'https://image.tmdb.org/t/p/w342/story.jpg');
+ assert.equal(data.items[0].streams[0].url,'https://owner.invalid/filmes/11.mp4');
+ assert.equal(data.items[1].seasons[0].episodes[0].number,1);
+ assert.equal(data.items[1].seasons[0].episodes[1].streams.length,2);
+ assert.doesNotMatch(JSON.stringify(data),/restricted|protected|secret|insecure|blocked\.mp4/);
+});
+test('connection validation verifies format and a manifest catalog, never fabricates access',async()=>{
+ const {window,calls}=instance(u=>{
+   if(u.host==='legit.invalid'&&u.pathname==='/manifest.json')return {catalogs:[{type:'movie',id:'p'}]};
+   if(u.host==='legit.invalid'&&u.pathname==='/catalog/movie/p.json')return {metas:[content(1)]};
+   if(u.host==='format.invalid')return {message:'no catalog here'};
+   return undefined;
+ },state());
+ assert.equal((await window.CenaSaimoFormat.validateConnection('fenix','https://legit.invalid/manifest.json')).sample,1);
+ assert.deepEqual(Array.from(calls,x=>new URL(x.uri).pathname),['/manifest.json','/catalog/movie/p.json']);
+ await assert.rejects(window.CenaSaimoFormat.validateConnection('saimo','https://format.invalid/'),/Use um manifesto/);
+ await assert.rejects(window.CenaSaimoFormat.validateConnection('saimo','https://blocked.invalid/'),/HTTP 404/);
 });

@@ -62,7 +62,7 @@ array `epg` no canal ou um `epgUrl` HTTPS para um array `items`/`programs`, com
 datas ISO 8601 ou timestamps Unix (segundos/milissegundos). Programação de
 demonstração não é apresentada como programação oficial.
 
-Não são compatíveis: exportação TXT nativa, torrent/magnet, fontes que exigem
+Não são compatíveis: endereços de exportação TXT nativa, torrent/magnet, fontes que exigem
 cabeçalhos secretos do APK, DRM ou redirecionamentos em pedidos do catálogo. Se
 um serviço não libera CORS para a página, use um formato web fornecido pelo
 proprietário da fonte; não tente publicar chaves ou links de conta.
@@ -71,3 +71,30 @@ Amostras abertas: trailer **Sintel**, © Blender Foundation, CC BY 3.0
 ([licença e créditos](https://durian.blender.org/about/)), servido pelo W3C;
 **Big Buck Bunny**, © Blender Foundation, CC BY 3.0
 ([licença e créditos](https://peach.blender.org/about/)), amostra HLS de teste.
+
+## Importar arquivos Saimo ou M3U (somente neste navegador)
+
+Em **Perfis → Configurações → Saimo → Importar lista Saimo ou M3U**, selecione
+os arquivos da sua própria lista autorizada. A importação é local; não envia
+a lista a um servidor nem a inclui no repositório. Até 220 arquivos e 48 MB
+por importação. Selecione juntos todos os arquivos que pertencem à mesma lista:
+
+- Canais: `catalogo.txt` ou arquivos M3U. Um M3U complementar pode acrescentar
+  reservas aos canais do catálogo. Para programação, selecione também
+  `guia.txt` e `epg.json` ou `epg-leve.json`, quando disponíveis.
+- Filmes: `indice.txt` com as bases HTTPS (se houver referências abreviadas),
+  e os arquivos `filmes-<letra>.txt`. Metadados de `fichas.txt` são opcionais.
+- Séries: selecione os arquivos `series-<letra>.txt` e os pedaços de
+  episódios `series-<letra>-<n>.txt`. Episódios de arquivos `links-animes.txt`
+  e `links-doramas.txt` também são reconhecidos. Só títulos com fontes
+  HTTPS compatíveis entram no catálogo. O Cena não importa `restritos.txt`
+  nem tenta abrir links protegidos por chaves ou cabeçalhos de outros apps.
+  A importação não acessa guias remotos de sites terceiros; usa o EPG fornecido.
+
+Os layouts de destaque e coleções do Saimo não são copiados. Para troca de
+computador ou navegador, importe a lista novamente. Em **Remover**, o Cena apaga
+o vínculo e a lista local configurada. O botão **Testar e salvar** valida a
+resposta do catálogo ou do manifesto e, se disponível, uma primeira página.
+Ele não garante que todos os vídeos do catálogo reproduzam no navegador.
+
+Referência de interoperabilidade: [documentação oficial do formato Saimo](https://saimo-tv.com.br/formato).
