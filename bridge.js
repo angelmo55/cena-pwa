@@ -15,6 +15,7 @@ const fold=x=>str(x).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase
 const num=(x,d=0)=>Number.isFinite(Number(x))?Number(x):d;
 const limit=(x,a,b)=>Math.min(b,Math.max(a,num(x,a)));
 const positive=x=>Number.isInteger(+x)&&+x>0;
+const pageNumber=x=>Number.isSafeInteger(+x)&&+x>0&&+x<=Math.floor(Number.MAX_SAFE_INTEGER/100)?+x:1;
 const stable=x=>[x.type,x.id].join(':');
 const unique=(xs,key)=>Array.from(new Map(xs.filter(Boolean).map(x=>[key(x),x])).values());
 const storeKey='cena-pwa-state-v1';
@@ -183,17 +184,71 @@ function saimoRow(x,cover,root){
  const v=x.type==='movie'?'f':'s', c=cover.get(v+'|'+fold(x._full))||cover.get(v+'|'+fold(x.title))||{};
  return normalize({...x,...c,poster:c.poster||x.poster},'saimo',x.type,root);
 }
+const saimoIndexes=new Map();
+function saimoSnapshot(root,refresh=false){
+ const old=saimoIndexes.get(root);
+ if(!refresh&&old&&old.expires>Date.now())return old.get;
+ if(saimoIndexes.size>=4&&!old)saimoIndexes.delete(saimoIndexes.keys().next().value);
+ const get=(async()=>{
+  const [index,cover,busca]=await Promise.all([
+   saimoText(root,'indice.txt',refresh).then(parseSaimoIndex),
+   saimoOptional(root,'fichas.txt',refresh).then(saimoCovers),
+   saimoOptional(root,'busca.txt',refresh)
+  ]);
+  const known=new Set(index.map(x=>x.letter)), raw=new Map(), byPartition=new Map(), errors=[];
+  function add(x){
+   if(!x||raw.has(stable(x)))return;
+   raw.set(stable(x),x);
+   const key=x.type+':'+x._letter;
+   byPartition.set(key,(byPartition.get(key)||0)+1);
+  }
+  for(const row of saimoLines(busca)){
+   const [full,v,letter,y]=row.split('\t');
+   if(/^[fs]$/.test(v)&&known.has(letter))add(saimoTitle(v==='f'?'movie':'series',full,y,letter));
+  }
+  const partitions=index.flatMap(r=>[['movie',r.m],['series',r.s]].filter(([,n])=>n>0).map(([kind,total])=>({kind,total,letter:r.letter})));
+  // busca.txt is optional and sometimes partial. Use exactly the documented letter partitions
+  // advertised by indice.txt to fill the missing rows, without touching media or episode files.
+  const gaps=partitions.filter(x=>(byPartition.get(x.kind+':'+x.letter)||0)<x.total);
+  for(let i=0;i<gaps.length;i+=6){
+   const out=await Promise.allSettled(gaps.slice(i,i+6).map(x=>saimoText(root,saimoPath(x.kind,x.letter),refresh).then(t=>saimoMeta(t,x.kind,x.letter))));
+   for(const result of out){
+    if(result.status==='rejected')errors.push(providerIssue(result.reason));
+    else result.value.forEach(add);
+   }
+  }
+  const incomplete=partitions.some(x=>(byPartition.get(x.kind+':'+x.letter)||0)<x.total);
+  if(incomplete)errors.push('A fonte não devolveu todos os títulos anunciados pelo índice.');
+  const rows=Array.from(raw.values(),x=>saimoRow(x,cover,root)).filter(Boolean);
+  return {rows,advertised:{movie:index.reduce((n,r)=>n+r.m,0),series:index.reduce((n,r)=>n+r.s,0)},errors:[...new Set(errors)],filters:new Map()};
+ })().catch(e=>{if(saimoIndexes.get(root)?.get===get)saimoIndexes.delete(root);throw e;});
+ saimoIndexes.set(root,{expires:Date.now()+180000,get});return get;
+}
 async function saimoBrowse(cfg,arg,phase,page){
  const root=cfg.direct.vod, empty={sections:[],errors:[],offsets:{},shelves:[],total:0};
  if(!root)return empty;
  const refresh=!!arg.refresh;
+ const fn=x=>x&&matches(x,arg);
+ if(phase!=='home'){
+  const snap=await saimoSnapshot(root,refresh);
+  const needle=fold(arg.query),genre=fold(arg.genre), key=[arg.type||'',needle,genre].join('|');
+  let rows=snap.filters.get(key);
+  if(!rows){
+   rows=snap.rows.filter(x=>(!arg.type||arg.type===x.type)&&(!needle||fold(x.title).includes(needle)||fold(x.originalTitle).includes(needle))&&
+     (!genre||!x.genres.length||x.genres.some(g=>fold(g)===genre)));
+   if(snap.filters.size>=16)snap.filters.delete(snap.filters.keys().next().value);
+   snap.filters.set(key,rows);
+  }
+  const advertised=arg.type?snap.advertised[arg.type]:snap.advertised.movie+snap.advertised.series;
+  const at=(page-1)*60, more=rows.length>at+60;
+  return {...empty,total:rows.length,advertised,complete:!snap.errors.length,errors:snap.errors,
+   offsets:more?{'saimo:txt':{skip:at+60}}:{},sections:[{key:'saimo:txt',title:'Saimo',items:rows.slice(at,at+60).map(remember)}]};
+ }
  const index=await saimoText(root,'indice.txt',refresh).then(parseSaimoIndex);
  const cover=await saimoOptional(root,'fichas.txt',refresh).then(saimoCovers);
  const kinds=['movie','series'].filter(k=>!arg.type||k===arg.type);
  const targets=index.flatMap(row=>kinds.filter(k=>k==='movie'?row.m>0:row.s>0).map(kind=>({kind,letter:row.letter})));
  const knownLetters=new Set(index.map(x=>x.letter));
- const fn=x=>x&&kinds.includes(x.type)&&matches(x,arg);
- let table=[],more=false,fullCount=false,errors=[];
  if(phase==='home'){
    let artBase='',featuredTitle='Destaques · Saimo';
    const rows=saimoLines(await saimoOptional(root,'destaques.txt',refresh)).flatMap(row=>{
@@ -211,36 +266,7 @@ async function saimoBrowse(cfg,arg,phase,page){
    const out=await Promise.allSettled(firsts.map(x=>saimoText(root,saimoPath(x.kind,x.letter),refresh).then(t=>saimoMeta(t,x.kind,x.letter).slice(0,12).map(r=>saimoRow(r,cover,root)))));
    return {...empty,sections:out.flatMap((r,i)=>r.status==='fulfilled'&&r.value.length?[{key:'saimo:txt:'+firsts[i].kind,title:firsts[i].kind==='movie'?'Filmes · Saimo':'Séries · Saimo',items:r.value.filter(fn).map(remember)}]:[]),errors:out.flatMap(r=>r.status==='rejected'?[providerIssue(r.reason)]:[])};
  }
- const at=(page-1)*60;
- const searchRows=await saimoOptional(root,'busca.txt',refresh);
- if(searchRows){
-  table=saimoLines(searchRows).flatMap(row=>{
-   const [full,v,letter,y]=row.split('\t');
-   if(!/^[fs]$/.test(v)||!knownLetters.has(letter))return [];
-   const x=saimoTitle(v==='f'?'movie':'series',full,y,letter);
-   if(!x||!kinds.includes(x.type)||arg.query&&!fold(x.title).includes(fold(arg.query)))return [];
-   return [saimoRow(x,cover,root)];
-  }).filter(fn);
-  const advertised=index.reduce((n,r)=>n+(kinds.includes('movie')?r.m:0)+(kinds.includes('series')?r.s:0),0);
-  if(!arg.query&&!arg.genre&&unique(table,stable).length<advertised)errors.push('O índice de busca não inclui todos os títulos anunciados.');
-  fullCount=!errors.length;
- }else{
-  for(let i=0;i<targets.length;i+=6){
-   const group=targets.slice(i,i+6), batch=await Promise.allSettled(group.map(x=>saimoText(root,saimoPath(x.kind,x.letter),refresh).then(t=>saimoMeta(t,x.kind,x.letter))));
-   for(const result of batch){
-    if(result.status==='rejected'){errors.push(providerIssue(result.reason));continue;}
-    for(const r of result.value){
-     if(arg.query&&!fold(r.title).includes(fold(arg.query)))continue;
-     const x=saimoRow(r,cover,root);if(fn(x))table.push(x);
-    }
-   }
-   if(table.length>at+60){more=i+6<targets.length;break;}
-   fullCount=i+6>=targets.length;
-  }
- }
- const all=unique(table,stable);
- return {...empty,total:all.length,complete:fullCount&&!errors.length,errors,offsets:all.length>at+60||more?{'saimo:txt':true}:{},
-  sections:[{key:'saimo:txt',title:'Saimo',items:all.slice(at,at+60).map(remember)}]};
+
 }
 async function saimoLoadDetails(cfg,item){
  const root=cfg.direct.vod;
@@ -510,23 +536,34 @@ function route(cfg,res,type,id,extras){
  return u.href;
 }
 function extras(cat){return new Map(list(cat.extra).map(x=>[x.name,x]));}
+const canSkip=c=>extras(c).has('skip')||list(c.extraSupported).includes('skip')||list(c.extraRequired).includes('skip');
+function pageSignature(rows){let a=2166136261,b=0x811c9dc5;for(const row of rows){
+ const key=[row?.id,row?.imdbId,row?.name,row?.title].join('|')+';';for(let i=0;i<key.length;i++){const c=key.charCodeAt(i);a=Math.imul(a^c,16777619);b=Math.imul(b^c,1597334677);}
+ }return rows.length+':'+(a>>>0).toString(36)+':'+(b>>>0).toString(36);}
+async function settledLimit(items,job,max=6){
+ const out=new Array(items.length);let next=0;
+ await Promise.all(Array.from({length:Math.min(max,items.length)},async()=>{
+   while(next<items.length){const i=next++;try{out[i]={status:'fulfilled',value:await job(items[i])};}catch(reason){out[i]={status:'rejected',reason};}}
+ }));
+ return out;
+}
 function isCatalog(c){return c&&typeof c==='object'&&typeof c.id==='string'&&/^(movie|series|tv|live|channel)$/.test(c.type);}
 async function catalogSection(cfg,c,arg,offset){
- const allowed=extras(c), params=new URLSearchParams(), hasSkip=allowed.has('skip')||list(c.extraSupported).includes('skip');
+ const allowed=extras(c), params=new URLSearchParams(), hasSkip=canSkip(c);
  // Use exact declared option when a manifest provides allowed values.
  const options=list(allowed.get('genre')?.options);
  const genre=options.find(x=>fold(x)===fold(arg.genre))||arg.genre;
  if(arg.query&&(allowed.has('search')||list(c.extraSupported).includes('search')))params.set('search',arg.query);
  if(genre&&(allowed.has('genre')||list(c.extraSupported).includes('genre')))params.set('genre',genre);
- if(offset&&hasSkip)params.set('skip',String(offset));
  const required=list(c.extraRequired).concat(list(c.extra).filter(x=>x.isRequired).map(x=>x.name));
+ if(hasSkip&&(offset||required.includes('skip')))params.set('skip',String(offset));
  if(required.some(x=>!params.has(x)))return null;
  if(offset&&!hasSkip)return null;
  const payload=await json(route(cfg,'catalog',c.type,c.id,params),{},45000,!!arg.refresh);
  const raw=list(payload.metas||payload.items);const seen=raw.map(x=>normalize(x,cfg.id,c.type,cfg.uri)).filter(Boolean).map(remember);
  const filtered=seen.filter(x=>matches(x,arg));
  return {key:cfg.id+':'+c.type+':'+c.id,title:str(c.name,c.id),shelf:c.id,items:filtered,rawCount:raw.length,
-   next:hasSkip&&raw.length>0?String(offset+raw.length):null,first:seen[0]?.id||''};
+   next:hasSkip&&raw.length>0?offset+raw.length:null,signature:pageSignature(raw)};
 }
 function matches(x,a){return (!a.type||a.type===x.type)&&(!a.query||fold(x.title).includes(fold(a.query))||fold(x.originalTitle).includes(fold(a.query)))&&(!a.genre||!x.genres.length||x.genres.some(g=>fold(g)===fold(a.genre)));}
 function localCatalog(cfg){
@@ -564,7 +601,7 @@ async function indexedFenixSearch(cfg,arg,catalogs,staticSections){
 }
 async function remoteCatalog(arg,phase){
  const all=await providers(arg,async cfg=>{
-  const page=limit(arg.page,1,10000);
+  const page=pageNumber(arg.page);
   if(cfg.direct){
    if(phase==='live'){
     const data=await saimoLive(cfg,false,!!arg.refresh);
@@ -577,20 +614,21 @@ async function remoteCatalog(arg,phase){
   if(arg.shelf)c=c.filter(x=>x.id===arg.shelf);
   const shelves=unique(c.map(x=>({id:x.id,name:str(x.name,x.id),title:str(x.name,x.id)})),x=>x.id);
   if(phase==='home')c=c.filter(x=>/^(movie|series)$/.test(x.type)).slice(0,7);
-  if(phase==='search'&&c.length>24)c=c.slice(0,24);
-  if(phase==='live')c=c.filter(x=>/^(live|tv|channel)$/.test(x.type)).slice(0,24);
-  const offsets={};const jobs=c.map(x=>{
+  if(phase==='live')c=c.filter(x=>/^(live|tv|channel)$/.test(x.type));
+  const offsets={}, caveats=[];const settled=await settledLimit(c,x=>{
     const k=cfg.id+':'+x.type+':'+x.id;
     if(phase==='live'){
       const stateKey=cfg.uri+'|'+k;
       let accum=livePaging.get(stateKey);
-      if(!accum){accum={items:[],seen:new Set(),next:0,loaded:0};livePaging.set(stateKey,accum);}
+      if(!accum){accum={items:[],seen:new Set(),signatures:[],next:0,loaded:0};livePaging.set(stateKey,accum);}
       return (async()=>{
        if(page>accum.loaded&&accum.next!==null){
         if(!accum.pending){accum.pending=catalogSection(cfg,x,arg,accum.next).then(s=>{
          if(!s){accum.next=null;return;}
-         let added=0;for(const item of s.items){if(accum.seen.has(stable(item)))continue;accum.seen.add(stable(item));accum.items.push(item);added++;}
-         accum.loaded++;accum.next=added&&s.next!=null?num(s.next):null;
+         if(s.rawCount&&accum.signatures.includes(s.signature)){accum.next=null;return;}
+         for(const item of s.items){if(accum.seen.has(stable(item)))continue;accum.seen.add(stable(item));accum.items.push(item);}
+         if(s.rawCount)accum.signatures=accum.signatures.concat(s.signature).slice(-8);
+         accum.loaded++;accum.next=s.next;
         }).finally(()=>delete accum.pending);}
         await accum.pending;
        }
@@ -599,16 +637,24 @@ async function remoteCatalog(arg,phase){
       })();
     }
     const stored=arg.offsets?.[k]; let at=0;
-    if(page>1&&phase!=='live'){if(!stored||typeof stored!=='object')return Promise.resolve(null);at=num(stored.skip,-1);if(at<0)return Promise.resolve(null);}
+    if(page>1){if(!stored||typeof stored!=='object')return null;at=num(stored.skip,-1);if(!Number.isSafeInteger(at)||at<0)return null;}
+    const recent=list(stored?.recent).filter(x=>typeof x==='string'&&x.length<80).slice(-8);
     return catalogSection(cfg,x,arg,at).then(s=>{
-      if(s?.next&&(!stored||stored.first!==s.first))offsets[k]={skip:s.next,first:s.first};
-      else if(s&&stored?.first===s.first)s.items=[];
+      if(!s)return null;
+      if(s.rawCount&&recent.includes(s.signature)){
+        caveats.push(s.title+': o servidor repetiu uma página; não há avanço confirmado.');
+        return null;
+      }
+      if(s.next!==null)offsets[k]={skip:s.next,recent:recent.concat(s.signature).slice(-8)};
       return s;
+    },error=>{
+      const attempts=Number(stored?.retry)||0, msg=providerIssue(error);
+      if(attempts<2&&(/^HTTP 5\d\d$/.test(msg)||error?.name==='AbortError'))offsets[k]={skip:at,recent,retry:attempts+1};
+      throw error;
     });
   });
-  const settled=await Promise.allSettled(jobs);
   const sections=settled.flatMap(v=>v.status==='fulfilled'&&v.value?[v.value]:[]);
-  const errors=settled.filter(x=>x.status==='rejected').map(x=>explain(x.reason));
+  const errors=settled.filter(x=>x.status==='rejected').map(x=>providerIssue(x.reason)).concat(caveats);
   const staticSections=localCatalog(cfg);
   let total=0;
   if(phase==='home')for(const s of staticSections)sections.push({...s,items:s.items.filter(x=>x.type!=='live').slice(0,20).map(remember)});
@@ -624,7 +670,7 @@ async function remoteCatalog(arg,phase){
    const rows=unique(staticLive.concat(staticSections.flatMap(s=>s.items).filter(x=>x.type==='live')).concat(sections.flatMap(s=>s.items)),stable).map(remember);
    return {rows,remoteNext:Object.keys(offsets).length>0,errors};
   }
-  return {sections,errors,offsets,shelves,total};
+  return {sections,errors,offsets,shelves,total,pagedShelves:c.filter(canSkip).length,availableShelves:c.length};
  });
  return all;
 }
@@ -634,7 +680,7 @@ function localEntry(e){
 }
 function markConfigured(){return boxes.map(p=>({...p,configured:providerConfigured(p.id),local:p.id==='saimo'&&state.localSaimo||null,direct:p.id==='saimo'&&!!state.saimoRoots}));}
 function settings(){return {providers:markConfigured(),tmdbConfigured:!!state.config.tmdb};}
-function clearSources(){network.clear();found.clear();aliases.clear();livePaging.clear();liveViews.clear();}
+function clearSources(){saimoIndexes.clear();network.clear();found.clear();aliases.clear();livePaging.clear();liveViews.clear();}
 async function validateConnection(id,address){
  const cfg=await remoteSetup(id,address,true), offered=list(cfg.data.catalogs).filter(isCatalog);
  const sample=offered.find(c=>!list(c.extraRequired).length&&!list(c.extra).some(e=>e.isRequired));
@@ -999,7 +1045,7 @@ async function live(arg){
  const gathered=await remoteCatalog({type:'live',page:arg.page},'live'), clean=gathered.flatMap(p=>list(p.rows));
  const rows=clean.length?clean:[demoChannel];
  const filtered=rows.filter(x=>(!arg.group||arg.group==='all'||fold(x.group)===arg.group)&&(!arg.query||fold(x.title).includes(fold(arg.query))));
- const page=limit(arg.page,1,10000), k=[fold(arg.group),fold(arg.query)].join('|');
+ const page=pageNumber(arg.page), k=[fold(arg.group),fold(arg.query)].join('|');
  if(liveViews.size>=80&&!liveViews.has(k))liveViews.delete(liveViews.keys().next().value);
  const seen=page>1&&liveViews.has(k)?liveViews.get(k):new Set();
  const available=filtered.filter(x=>!seen.has(stable(x))), portion=available.slice(0,100);
@@ -1019,11 +1065,11 @@ async function home(arg){
  return {sections,hero:spotlight,notice:notes[0]||'',requiresSources:!boxes.some(p=>providerConfigured(p.id)),favorites,continueWatching:continued};
 }
 async function search(arg){
- const g=await remoteCatalog(arg,'search'), p=limit(arg.page,1,10000);
+ const g=await remoteCatalog(arg,'search'), p=pageNumber(arg.page);
  const base=g.flatMap(r=>list(r.sections)).flatMap(s=>list(s.items)).filter(x=>x.type!=='live');
  if(!arg.source&&p===1&&!boxes.some(x=>providerConfigured(x.id)))base.push(...demos.filter(x=>matches(x,arg)));
  const offsets=Object.assign({},...g.map(r=>r.offsets||{}));
- const catalogs=Object.fromEntries(g.map(r=>[r.provider,{status:r.error?'error':r.errors?.length?'partial':'ok',exposedShelves:list(r.shelves).map(x=>({key:x.id,title:x.title})),complete:r.complete??(!list(r.shelves).length&&!r.error),matched:r.total||0,metadataOnly:list(r.sections).some(s=>s.key?.startsWith('fenix:index:'))}]));
+ const catalogs=Object.fromEntries(g.map(r=>[r.provider,{status:r.error?'error':r.errors?.length?'partial':'ok',exposedShelves:list(r.shelves).map(x=>({key:x.id,title:x.title})),complete:r.complete??(!list(r.shelves).length&&!r.error&&!r.errors?.length),matched:r.total||0,advertised:r.advertised,pagedShelves:r.pagedShelves,availableShelves:r.availableShelves,metadataOnly:list(r.sections).some(s=>s.key?.startsWith('fenix:index:'))}]));
  const notes=g.flatMap(r=>r.errors||r.error&&[r.error]||[]);
  return {items:collapse(base).map(decorate),offsets,nextPage:Object.keys(offsets).length?p+1:0,catalogs,notice:notes[0]||''};
 }

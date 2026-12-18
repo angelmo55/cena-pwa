@@ -322,15 +322,22 @@ function showCatalog(page,{title,items,source,shelf}={}){
     var info=data&&data.catalogs||{}, saimo=info.saimo, fenix=info.fenix, legs=[];
     if(saimo&&saimo.complete&&Number.isFinite(saimo.matched)){
       legs.push('Saimo: '+saimo.matched.toLocaleString('pt-BR')+' no índice'+(type?'':' publicado'));
+    }else if(saimo&&saimo.status==='partial'&&Number.isFinite(saimo.advertised)){
+      legs.push('Saimo: '+saimo.advertised.toLocaleString('pt-BR')+' anunciados · índice parcial');
     }
     if(fenix){
       arr(fenix.exposedShelves).forEach(function(row){if(row&&row.title&&row.key&&!shelves.has(row.key))shelves.set(row.key,row);});
       if(provider==='fenix'&&!shelfId&&shelfStrip.children.length!==shelves.size+1)drawShelves();
       if(fenix.metadataOnly)legs.push('Busca no índice Cinemeta · reprodução depende de uma fonte do Fênix Flix');
-      else if(fenix.status==='ok'||fenix.status==='partial')legs.push('Fênix Flix: '+(page==='search'&&ui.query?'resultados da busca':'coleções publicadas'));
+      else if(fenix.status==='ok'||fenix.status==='partial'){
+        if(fenix.availableShelves>0){
+          legs.push('Fênix Flix: '+fenix.availableShelves+' '+(fenix.availableShelves===1?'coleção publicada':'coleções publicadas')+
+            ' · '+(fenix.pagedShelves?fenix.pagedShelves+' com paginação':'sem paginação anunciada'));
+        }else legs.push('Fênix Flix: '+(fenix.matched>0?'catálogo publicado':'sem catálogo publicado'));
+      }else if(fenix.status==='error')legs.push('Fênix Flix indisponível');
     }
     coverage.textContent=[count.toLocaleString('pt-BR')+' exibidos'].concat(legs).join(' · ');
-    if(data&&data.notice)coverage.title=data.notice;
+    coverage.title=textOnly(data&&data.notice);
   }
   if(page==='search'){var form=el('form','form-row');input=el('input','field');input.type='search';input.placeholder='Filme ou série';input.setAttribute('aria-label','Filme ou série');input.value=ui.query;
     var find=el('button','btn primary','Buscar');find.type='submit';add(base,add(form,input,find));form.addEventListener('submit',function(e){e.preventDefault();ui.query=input.value.trim();run(false,1);});}
@@ -375,7 +382,7 @@ function showCatalog(page,{title,items,source,shelf}={}){
       var seen=result.querySelector('.catalog-grid');
       if(!items)updateCoverage(d,seen?seen.children.length:0);
       if(d&&d.nextPage){
-        var b=btn('btn next-page','Carregar mais',function(){run(true,d.nextPage,d.offsets);});
+        var b=btn('btn next-page',!seen||list.length===0?'Procurar mais':'Carregar mais',function(){run(true,d.nextPage,d.offsets);});
         result.appendChild(b);if(moveFocus&&document.activeElement===document.body)b.focus();
         if(window.IntersectionObserver&&seen&&seen.children.length>=24){
           observer=new IntersectionObserver(function(entries){if(token!==serial||!b.isConnected){if(observer)observer.disconnect();return;}if(entries.some(function(x){return x.isIntersecting;}))run(true,d.nextPage,d.offsets);},{rootMargin:'220px'});
@@ -683,7 +690,11 @@ function renderLive(){
       var all=incoming.find(function(g){return g&&liveGroup(g)==='all';});if(all)total=all.count;
       groupList(total);match=known.find(function(g){return liveGroup(g)===id;});title.textContent=id&&match?liveName(match):'Todos os canais';
       var list=arr(r.items).filter(Boolean).map(function(t){return Object.assign({},t,{type:'live'});});
-      if(!append&&!list.length){message(channels,query?'Nenhum canal encontrado':'Nenhum canal disponível',textOnly(r.notice,'Mude de categoria ou confira a sua fonte de TV.'));return;}
+      if(!append&&!list.length){
+        message(channels,r.nextPage?'Sem canais nesta página':(query?'Nenhum canal encontrado':'Nenhum canal disponível'),textOnly(r.notice,'Mude de categoria ou confira a sua fonte de TV.'),
+          r.nextPage?[{label:'Procurar mais canais',tap:function(){load(true,r.nextPage);}}]:null);
+        return;
+      }
       var listNode=append&&channels.querySelector('.live-channel-list');
       if(!listNode){clear(channels);cached=new Set();listNode=el('div','live-channel-list');channels.appendChild(listNode);}
       var out=null,prev=channels.querySelector('.next-page'),restore=prev&&prev===document.activeElement;if(prev)prev.remove();

@@ -234,3 +234,68 @@ test('first open seeds both Órbita profiles exactly once without replacing loca
  assert.equal(persisted.config.fenix,existing.config.fenix);
  assert.equal(persisted.saimoRoots,undefined);
 });
+test('30k+ Saimo index is fully pageable; partial busca is supplemented using only advertised letter lists', async()=>{
+ const base='https://large-catalog.test/filmes/';
+ const names=Array.from({length:30061},(_,i)=>(i<15000?'A':'B')+' título '+i+' (2026)');
+ const pick=(n,letter)=>names.filter(s=>s.startsWith(letter)).slice(0,n);
+ const fixture={
+  'indice.txt':'A\t15000\t0\t0\nB\t15061\t0\t0',
+  'busca.txt':pick(15000,'A').concat(pick(230,'B')).map(n=>[n,'f',n[0],'2026'].join('\t')).join('\n'),
+  'filmes-B.txt':pick(15061,'B').map(n=>n+'\tdub=https://example.invalid/compatible.mp4').join('\n')
+ };
+ const {adapter,calls}=instance(u=>{
+  const t=fixture[u.pathname.split('/').pop()];return t===undefined?undefined:{textFixture:t};
+ },{...state(),saimoRoots:{vod:base}});
+ let next=1,offsets,rows=new Map(),rounds=0;
+ while(next){
+  rounds++;assert.ok(rounds<=502);
+  const result=await adapter.search({type:'movie',source:'saimo',page:next,offsets});
+  assert.equal(result.catalogs.saimo.advertised,30061);
+  assert.equal(result.catalogs.saimo.matched,30061);
+  assert.equal(result.catalogs.saimo.complete,true);
+  assert.equal(result.notice,'');
+  result.items.forEach(x=>rows.set(x.id,x.title));
+  next=result.nextPage;offsets=result.offsets;
+ }
+ assert.equal(rounds,502);assert.equal(rows.size,30061);
+ assert.ok(Array.from(rows.values()).includes('B título 30060'));
+ assert.equal(calls.filter(x=>x.uri.endsWith('/busca.txt')).length,1,'shared snapshot avoids re-fetch per page');
+ assert.equal(calls.filter(x=>x.uri.endsWith('/filmes-B.txt')).length,1);
+ assert.equal(calls.filter(x=>x.uri.endsWith('/filmes-A.txt')).length,0,'complete partitions need not be downloaded');
+ assert.ok(!calls.some(x=>/series-[A-Z]-\d+|compatible.mp4/.test(x.uri)));
+});
+test('Fênix exposes past the 24th advertised shelf and overlapping pages with same first item', async()=>{
+ const catalogs=Array.from({length:27},(_,i)=>({type:'movie',id:'s'+i,extra:i===26?[{name:'skip',isRequired:true}]:[]}));
+ let simultaneous=0,peak=0;
+ const {adapter,calls}=instance(async u=>{
+  if(u.pathname==='/manifest.json')return {catalogs};
+  if(u.pathname.startsWith('/catalog/')){
+   simultaneous++;peak=Math.max(peak,simultaneous);
+   await new Promise(r=>setTimeout(r,1));
+   simultaneous--;
+   const id=u.pathname.split('/')[3].split('.')[0];
+   if(id==='s26'){
+    if(/skip=0/.test(u.pathname))return {metas:[content(996),content(997)]};
+    if(/skip=2/.test(u.pathname))return {metas:[content(996),content(998)]};
+    if(/skip=4/.test(u.pathname))return {metas:[content(996),content(998)]};
+    throw Error('no speculative next');
+   }
+   return {metas:[content(Number(id.slice(1)))]};
+  }
+ },state({fenix:'https://fenix-catalog.test/manifest.json'}));
+ const p=await adapter.search({type:'movie',source:'fenix',page:1});
+ assert.equal(p.catalogs.fenix.availableShelves,27);assert.equal(p.catalogs.fenix.pagedShelves,1);
+ assert.equal(p.items.length,28);assert.equal(p.nextPage,2);assert.ok(peak<=6);
+ const q=await adapter.search({type:'movie',source:'fenix',page:2,offsets:p.offsets});
+ assert.ok(q.items.some(x=>x.id==='m998'));assert.equal(q.nextPage,3);
+ const r=await adapter.search({type:'movie',source:'fenix',page:3,offsets:q.offsets});
+ assert.equal(r.items.length,0);assert.equal(r.nextPage,0);assert.match(r.notice,/repetiu uma página/);
+ assert.ok(!calls.some(x=>x.uri.includes('skip=6')));
+});
+test('Saimo direct TV exposes all multiple batches, not just the first 100',async()=>{
+ const textFixture=Array.from({length:231},(_,i)=>'canal: Canal autor '+i+'\nfonte: https://valid.test/asset'+i+'.m3u8\ncategoria: Cinema').join('\n');
+ const {adapter}=instance(u=>u.pathname.endsWith('/catalogo.txt')?{textFixture}:undefined,{...state(),saimoRoots:{live:'https://saimo-tv.test/live/'}});
+ let p=1,n=0; const ids=new Set();
+ while(p){const r=await adapter.live({group:'cinema',page:p});r.items.forEach(x=>ids.add(x.id));assert.equal(r.total,231);p=r.nextPage;n++;assert.ok(n<=3);}
+ assert.equal(ids.size,231);
+});

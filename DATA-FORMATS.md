@@ -120,3 +120,13 @@ neste navegador. Nenhum deles é adicionado ao repositório.
 ### Índice de busca para perfis Fênix sem catálogo
 
 Se um manifesto Fênix autorizado responde e anuncia fontes IMDb sem catálogo próprio para o tipo, a busca de texto usa o índice público [Cinemeta](https://github.com/Stremio/stremio-cinemeta) para encontrar fichas e episódios. O índice não é fonte de vídeo. Cena consulta o manifesto configurado pelo usuário apenas para obter fontes e identifica títulos sem reprodução verificada. Não usa esse índice quando a conexão Fênix falha.
+
+### Alcance dos catálogos
+
+Quando o índice de busca do Saimo estiver parcial ou ausente, o Cena consulta
+as fatias anunciadas em indice.txt para completar os títulos acessíveis. Isso
+não baixa o vídeo nem o acervo de episódios. A interface carrega 60 títulos do
+Saimo por página e 100 canais de TV por lote, não um limite total.
+O Fênix Flix é consultado por coleção; o Cena continua as páginas somente
+quando o manifesto anuncia a opção de paginação. Em caso de erro de acesso ou
+resposta repetida, a aplicação distingue a limitação de uma lista completa.

@@ -32,6 +32,6 @@
     if (guide.showModal) guide.showModal();
   });
   if ('serviceWorker' in navigator && isSecureContext) {
-    navigator.serviceWorker.register('./sw.js').catch(() => {});
+    navigator.serviceWorker.register('./sw.js', {updateViaCache: 'none'}).catch(() => {});
   }
 })();
