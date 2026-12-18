@@ -301,10 +301,10 @@ test('Saimo direct TV exposes all multiple batches, not just the first 100',asyn
 });
 test('a Fênix card finds exact unwatched Saimo match and retains signed short-link query plus intelligible omissions',async()=>{
  const lists={
-  'indice.txt':'base: 0 https://media.test/movies/\nA\t2\t0\t0',
+  'indice.txt':'base: 0 http://media.test/movies\nA\t2\t0\t0',
   'busca.txt':'A Casa (1990)\tf\tA\t1990\nA Casa (2020)\tf\tA\t2020',
   'fichas.txt':'f\tA Casa (1990)\t350\t\tComédia\nf\tA Casa (2020)\t351\t\tComédia',
-  'filmes-A.txt':'A Casa (1990)\tdub=0:main?authorized=public-sample&format=mp4\tleg=0:main?authorized=public-sample&format=mp4\tdub=http://media.test/native.mp4\tleg=0:legacy.mkv\nA Casa (2020)\tdub=0:wrong-remake'
+  'filmes-A.txt':'A Casa (1990)\tdub=0:main?authorized=public-sample&format=mp4\tleg=0:main?authorized=public-sample&format=mp4\tdub=http://media.test/native.mp4\tdub=http://media.test/blocked.mp4|Authorization=secret\tleg=0:legacy.mkv\nA Casa (2020)\tdub=0:wrong-remake'
  };
  const {adapter,calls}=instance(u=>{
   if(u.host==='saimo-lists.test'){
@@ -320,23 +320,23 @@ test('a Fênix card finds exact unwatched Saimo match and retains signed short-l
   }
  },{...state({fenix:'https://fenix-feed.test/manifest.json'}),saimoRoots:{vod:'https://saimo-lists.test/vod/'}});
  const r=await adapter.sources({item:{id:'tt929292',imdbId:'tt929292',type:'movie',source:'fenix',title:'A Casa',year:'1990',tmdbId:'350'}});
- assert.equal(r.providers.saimo.compatible,2);assert.equal(r.providers.saimo.omitted,2);
+ assert.equal(r.providers.saimo.compatible,3);assert.equal(r.providers.saimo.omitted,2);
  assert.equal(r.providers.fenix.compatible,1);assert.equal(r.providers.fenix.omitted,5);
  assert.deepEqual(JSON.parse(JSON.stringify(r.providers.fenix.reasons)),{format:1,address:1,torrent:1,external:1,restricted:1});
- assert.deepEqual(Array.from(r.items.filter(x=>x.provider==='Saimo'),x=>x.audio),['Dublado','Legendado']);
+ assert.deepEqual(Array.from(r.items.filter(x=>x.provider==='Saimo'),x=>x.audio),['Dublado','Legendado','Dublado']);
  assert.deepEqual(Array.from(r.unavailable.filter(x=>x.provider==='Saimo'), x=>[x.reason,x.audio]), [['address','Dublado'],['format','Legendado']]);
  assert.equal(r.unavailable.filter(x=>x.provider==='Fênix Flix').length,5);
  const restricted=r.unavailable.find(x=>x.reason==='restricted');
  assert.equal(restricted.quality,'1080p');assert.equal(restricted.audio,'Dublado');
  assert.doesNotMatch(JSON.stringify(r.unavailable),/https?:|magnet:|Referer|protected\.test|restricted\.mp4/);
- assert.ok(r.items.filter(x=>x.provider==='Saimo').every(x=>x.url==='https://media.test/movies/main.mp4?authorized=public-sample&format=mp4'));
+ assert.deepEqual(Array.from(r.items.filter(x=>x.provider==='Saimo'),x=>x.url),['https://media.test/movies/main.mp4?authorized=public-sample&format=mp4','https://media.test/movies/main.mp4?authorized=public-sample&format=mp4','https://media.test/native.mp4']);
  assert.ok(!calls.some(x=>new URL(x.uri).host==='media.test'),'media was never fetched for discovery');
  const wrong=await adapter.sources({item:{id:'tt929293',imdbId:'tt929293',type:'movie',source:'fenix',title:'A Casa',year:'1990',tmdbId:'999'}});
  assert.equal(wrong.providers.saimo.compatible,0,'conflicting IDs must not route an identically named title');
 });
 test('episode from Saimo requests Fênix exact provider episode ID when card exists without episode data',async()=>{
- const lists={'indice.txt':'A\t0\t1\t0','busca.txt':'A Jornada\ts\tA\t2024','fichas.txt':'s\tA Jornada\t777\t\tDrama',
-  'series-A.txt':'A Jornada\t2024\t1\t2','series-A-1.txt':'@A Jornada\t2024\n1\t1\tdub\thttps://media.test/episode1.mp4\n1\t2\tleg\thttps://media.test/episode2.mp4'};
+ const lists={'indice.txt':'base: 0 http://media.test/episodes/\nA\t0\t1\t0','busca.txt':'A Jornada\ts\tA\t2024','fichas.txt':'s\tA Jornada\t777\t\tDrama',
+  'series-A.txt':'A Jornada\t2024\t1\t2','series-A-1.txt':'@A Jornada\t2024\n1\t1\tdub\t0:episode1\n1\t2\tleg\thttps://media.test/episode2.mp4'};
  const {adapter,calls}=instance(u=>{
   if(u.host==='saimo-lists.test'){
    const textFixture=lists[u.pathname.split('/').pop()];if(textFixture)return {textFixture};

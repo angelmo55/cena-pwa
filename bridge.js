@@ -44,6 +44,12 @@ function webURL(raw,relative){
     return a.protocol==='https:'&&!a.username&&!a.password ? a.href : '';
   }catch(_){return '';}
 }
+// Some Saimo VOD index entries are legacy HTTP aliases. Match the same
+// origin/path over TLS; never send an HTTP media request or add special headers.
+function saimoVodMediaURL(raw){
+ if(typeof raw!=='string'||raw.includes('|'))return '';
+ return webURL(raw.replace(/^http:\/\//i,'https://'));
+}
 function assetURL(raw,base){return webURL(raw,base)||(/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?\//.test(str(raw))&&str(raw).startsWith(location.origin+'/')?raw:'');}
 const iconA=asset('demo-dragon.svg'), iconB=asset('demo-blender.svg');
 const demos=[
@@ -310,7 +316,7 @@ async function saimoLoadDetails(cfg,item){
    files.push({name:file,text:[matched._full,matched.year,matched._chunk,'1'].join('\t')},{name:episodeFile,text:rows.join('\n')});
  }
  let out;
- try{out=parseSaimoFiles(files,{includeUnplayable:true}).data.items.find(x=>x.id===item.id);}catch(_){return item;}
+ try{out=parseSaimoFiles(files,{includeUnplayable:true,upgradeVodHTTPS:true}).data.items.find(x=>x.id===item.id);}catch(_){return item;}
  if(!out)return item;
  return remember(normalize({...out,poster:item.poster,synopsis:item.synopsis,genres:item.genres,tmdbId:item.tmdbId,imdbId:item.imdbId,_letter:letter},'saimo',item.type,root));
 }
@@ -327,9 +333,9 @@ function parseSaimoFiles(files,options={}){
  let skipped=0;
  const rejected=[];
  function drop(reason,row){skipped++;if(options.includeUnplayable)rejected.push(sourceUnavailable(row,reason));return null;}
- function clip(row){
+ function clip(row,vod=false){
    if(!row)return null;
-   const url=webURL(str(row.url));
+   const url=vod&&options.upgradeVodHTTPS?saimoVodMediaURL(str(row.url)):webURL(str(row.url));
    const reason=row.blocked?'restricted':streamReason(row,url)||(/\.ts$/i.test(new URL(url).pathname)?'format':'');
    if(reason)return drop(reason,row);
    return {url,quality:str(row.quality),audio:str(row.audio),label:str(row.label)};
@@ -389,7 +395,7 @@ function parseSaimoFiles(files,options={}){
       if(!base||file.startsWith('/')||file.split('/').some(x=>x==='..'||x==='.'||x==='')){drop('address',{audio});return [];}
       raw=new URL((/\.[a-z0-9]{2,5}$/i.test(file.split('/').at(-1))?file:file+'.mp4')+(rel[3]||''),base).href;
     }
-    const x=clip({url:raw,audio});return x?[x]:[];
+    const x=clip({url:raw,audio},true);return x?[x]:[];
   });
  }
  function entry(kind,t,y){
@@ -404,8 +410,10 @@ function parseSaimoFiles(files,options={}){
  }
  const byType=k=>k==='f'?'movie':/^[sad]$/.test(k)?'series':'';
  for(const line of lines(filesByName.get('indice.txt'))){
-   const m=line.match(/^base:\s+(\d{1,4})\s+(https:\/\/\S+\/)\s*$/i);
-   if(m&&webURL(m[2]))bases.set(m[1],webURL(m[2]));
+   const m=line.match(/^base:\s*(\d{1,4})\s+(https?:\/\/[^\s?#|]+)\s*$/i);
+   if(!m)continue;
+   const url=options.upgradeVodHTTPS?saimoVodMediaURL(m[2]):webURL(m[2]);
+   if(url)bases.set(m[1],url.replace(/\/?$/,'/'));
  }
  const catalogue=filesByName.get('catalogo.txt');if(catalogue)parseCatalog(catalogue);
  for(const [name,txt] of filesByName){
