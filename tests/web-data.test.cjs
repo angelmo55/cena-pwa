@@ -3,7 +3,7 @@
 const test=require('node:test'), assert=require('node:assert/strict'), fs=require('node:fs'), vm=require('node:vm'), crypto=require('node:crypto').webcrypto;
 const src=fs.readFileSync(require('node:path').join(__dirname,'..','bridge.js'),'utf8');
 const now=Date.now();
-const state=(config={})=>({active:'default',viewers:[{id:'default',name:'Principal',avatar:0}],users:{},config});
+const state=(config={})=>({active:'default',viewers:[{id:'default',name:'Principal',avatar:0}],users:{},config,verifiedDefaultProfilesV1:true});
 function instance(fixture, initial, saved=new Map()){
  if(initial)saved.set('cena-pwa-state-v1',JSON.stringify(initial));
  const calls=[];
@@ -211,4 +211,26 @@ test('direct mode falls back to announced letter files, never touches an unconfi
  await assert.rejects(window.CenaSaimoFormat.validateSaimoRoots({vod:'https://forbidden.invalid/path?private=unused'}),/sem parâmetros/);
  assert.equal((await adapter.settings()).providers[0].direct,true);
  assert.ok(!calls.some(x=>x.uri.includes('private=')));
+});
+
+test('first open seeds both Órbita profiles exactly once without replacing local settings',async()=>{
+ const never=()=>{throw Error('settings must not fetch')};
+ const {adapter,calls,saved}=instance(never);
+ assert.equal((await adapter.settings()).providers.every(x=>x.configured),true);
+ assert.equal(calls.length,0);
+ const data=JSON.parse(saved.get('cena-pwa-state-v1'));
+ assert.equal(data.config.fenix,'https://fenixflix.fenixhub.online/manifest.json');
+ assert.equal(data.saimoRoots.live,'https://canais-saimo.pages.dev/');
+ assert.equal(data.saimoRoots.vod,'https://filmes-saimo.pages.dev/');
+ assert.equal(data.verifiedDefaultProfilesV1,true);
+ delete data.config.fenix;
+ const next=instance(never,data);
+ assert.equal((await next.adapter.settings()).providers.find(x=>x.id==='fenix').configured,false);
+ const existing=state({saimo:'https://custom.invalid/catalog.json',fenix:'https://custom.invalid/manifest.json'});
+ delete existing.verifiedDefaultProfilesV1;
+ const m=instance(never,existing);
+ const persisted=JSON.parse(m.saved.get('cena-pwa-state-v1'));
+ assert.equal(persisted.config.saimo,existing.config.saimo);
+ assert.equal(persisted.config.fenix,existing.config.fenix);
+ assert.equal(persisted.saimoRoots,undefined);
 });

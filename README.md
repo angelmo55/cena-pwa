@@ -2,7 +2,7 @@
 
 PWA em português baseada na interface de Cena 1.5.4, com ícone próprio, controle de mídia do navegador e dados salvos por perfil neste dispositivo.
 
-1. Abra a página. As amostras abertas servem para testar o reprodutor; não são o catálogo do aplicativo Android.
+1. Abra a página. O primeiro acesso configura os endereços públicos de Saimo e Fênix Flix usados na versão web do Órbita TV Pro. As amostras abertas aparecem apenas como alternativa quando não há catálogo; não são o catálogo do aplicativo Android.
 2. Em **Perfis → Configurações**, informe somente endereços HTTPS autorizados e adaptados para o navegador. O serviço deve permitir o acesso da origem da página (CORS).
 3. Para instalar, use o botão de instalação do Cena ou o menu do navegador. No iPhone, use Safari → Compartilhar → Adicionar à Tela de Início.
 
@@ -18,7 +18,7 @@ As fontes Inter e Barlow são redistribuídas com suas licenças SIL OFL neste d
 
 ## Estado da integração web
 
-O código desta versão foi testado com fontes de demonstração e catálogos de teste. As verificações dos endereços conhecidos de Saimo e Fênix Flix para o uso em GitHub Pages voltaram com HTTP 403. Não estão configurados no código. Para a produção, configure um catálogo autorizado do provedor em JSON ou Stremio, em HTTPS, que permita acesso de `https://angelmo55.github.io`, conforme [DATA-FORMATS.md](DATA-FORMATS.md). O APK original não foi afetado.
+Os endereços públicos usados no Órbita TV Pro foram validados pelo navegador na página do Cena. Eles entram uma única vez na configuração local e não substituem listas importadas, endereços personalizados ou outros dados já salvos. Se um serviço não estiver disponível, use em Configurações um feed autorizado em HTTPS que permita acesso de `https://angelmo55.github.io`. A inclusão dos endereços não garante que todos os vídeos do catálogo reproduzam. O APK original não foi afetado.
 
 ### Importação local e teste de conexão
 

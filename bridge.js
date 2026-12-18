@@ -22,6 +22,19 @@ const fresh=()=>({active:'default',viewers:[{id:'default',name:'Principal',avata
 let state;
 try{state=JSON.parse(localStorage.getItem(storeKey))||fresh();}catch(_){state=fresh();}
 if(!Array.isArray(state.viewers)||!state.users||!state.config)state=fresh();
+// The credential-free catalog addresses from Angel's Órbita TV Pro setup.
+const orbitaPublicSaimo=Object.freeze({
+ live:'https://canais-saimo.pages.dev/', vod:'https://filmes-saimo.pages.dev/'
+});
+const orbitaPublicFenix='https://fenixflix.fenixhub.online/manifest.json';
+if(state.verifiedDefaultProfilesV1!==true){
+ // Do not replace a custom provider, local import, profile, or watch history.
+ if(!state.config.saimo&&!state.saimoRoots&&!state.localSaimo)state.saimoRoots={...orbitaPublicSaimo};
+ if(!state.config.fenix)state.config.fenix=orbitaPublicFenix;
+ state.verifiedDefaultProfilesV1=true;
+ // Saved removal is respected on all later opens.
+ try{save();}catch(_){}
+}
 function save(){localStorage.setItem(storeKey,JSON.stringify(state));}
 function user(){return state.users[state.active]||(state.users[state.active]={favorites:{},progress:{},positions:{},requests:[]});}
 function webURL(raw,relative){

@@ -3,7 +3,7 @@
 const test=require('node:test'), assert=require('node:assert/strict'), fs=require('node:fs'), vm=require('node:vm'), crypto=require('node:crypto').webcrypto;
 const src=fs.readFileSync(require('node:path').join(__dirname,'..','bridge.js'),'utf8');
 const now=Date.now();
-const state=(config={})=>({active:'default',viewers:[{id:'default',name:'Principal',avatar:0}],users:{},config});
+const state=(config={})=>({active:'default',viewers:[{id:'default',name:'Principal',avatar:0}],users:{},config,verifiedDefaultProfilesV1:true});
 function instance(fixture, initial, saved=new Map()){
  if(initial)saved.set('cena-pwa-state-v1',JSON.stringify(initial));
  const calls=[];
