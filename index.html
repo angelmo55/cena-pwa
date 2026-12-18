@@ -1,0 +1,24 @@
+<!doctype html><html lang="pt-BR"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#110d12">
+<meta name="description" content="Cena Web. Catálogo, TV ao vivo e seus títulos, em um só lugar.">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Cena">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' https: data:; media-src 'self' https: blob:; connect-src 'self' https:; frame-src 'self' https://www.youtube.com https://www.youtube-nocookie.com; worker-src 'self' blob:; base-uri 'self'; object-src 'none'; form-action 'self'">
+<title>Cena Web</title>
+<link rel="icon" href="mark.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="stylesheet" href="ui.css"><link rel="stylesheet" href="trailer.css"><link rel="stylesheet" href="intro.css"><link rel="stylesheet" href="profiles.css"><link rel="stylesheet" href="pwa.css"><link rel="stylesheet" href="web-player.css"><script src="intro.js" defer></script>
+</head><body>
+<header class="mast">
+  <button type="button" class="brand" data-go="home" aria-label="Início"><img src="mark.svg" alt=""></button>
+  <nav aria-label="Menu principal"><button data-go="home">Início</button><button data-go="series">Séries</button><button data-go="movie">Filmes</button><button data-go="genres">Gêneros</button><button data-go="live">TV ao vivo</button><button data-go="request">Solicitar um título</button></nav>
+  <div class="head-icons"><button class="round install-cena" type="button" id="install-cena" aria-label="Instalar Cena" title="Instalar Cena" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m-4-4 4 4 4-4M5 15v5h14v-5"/></svg></button><button class="round" data-go="search" aria-label="Buscar"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.7" cy="10.7" r="6.7"/><path d="m16 16 5 5"/></svg></button><button class="round account" data-go="profiles" aria-label="Perfis de usuário"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.4"/><path d="M5 21v-2a7 7 0 0 1 14 0v2"/></svg></button></div>
+</header>
+<main id="surface" tabindex="-1"><div class="message"><span class="spinner"></span> Carregando catálogo…</div></main>
+<dialog class="install-guide" id="install-guide" aria-labelledby="install-heading"><h2 id="install-heading">Instalar Cena</h2><p id="install-steps"></p><form method="dialog"><button class="btn primary">Entendi</button></form></dialog>
+<div id="overlays"></div><div id="toast" role="status"></div>
+<script src="vendor/hls.min.js" defer></script><script src="web-player.js" defer></script><script src="bridge.js" defer></script><script src="ui.js" defer></script><script src="pwa.js" defer></script></body></html>

@@ -1,0 +1,158 @@
+.profiles-page{max-width:1240px;margin:auto;padding-block:3vh 8vh;text-align:center;min-height:66vh}
+.profiles-page h1{font-size:clamp(26px,5vw,64px);margin:.2em 0 .18em;font-family:Barlow,Inter,sans-serif}
+.profiles-page .profiles-note{margin:.3em auto 1.5em;color:#d5cfd1}
+.viewer-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(112px,25vw),1fr));gap:clamp(12px,2.5vw,32px);margin:0 auto 2rem;max-width:900px}
+.viewer-cell{display:grid;gap:8px;min-width:0}
+.viewer-tile{display:grid;gap:8px;justify-items:center;align-content:start;border:1px solid transparent;border-radius:18px;background:transparent;padding:8px;color:white;min-width:0}
+.viewer-tile:focus-visible,.viewer-edit:focus-visible,.avatar-pick:focus-visible{outline:2px solid #ff7e7c;outline-offset:3px;box-shadow:0 0 24px #ff524d55;background-color:#ffffff15}
+.viewer-tile[aria-pressed="true"]{border-color:#ffffff69;background:#ffffff0f}
+.viewer-avatar{display:grid;place-items:center;aspect-ratio:1;max-width:132px;width:100%;border-radius:15%;font:bold clamp(22px,4vw,54px) Inter,sans-serif;background:var(--viewer-color,#5f2d6d);box-shadow:inset 0 0 0 1px #ffffff4d;color:white;line-height:1;text-transform:uppercase}
+.viewer-avatar.add-avatar{background:#ffffff12;border:1px dashed #ffffff55}
+.viewer-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;width:100%}
+.viewer-edit{font-size:.85em;padding:.5em;background:none;color:#ddd;border:0;border-radius:10px}
+.viewer-actions,.viewer-colors{display:flex;gap:12px;align-items:center;justify-content:center;flex-wrap:wrap}
+.viewer-form{max-width:min(510px,94%);margin:0 auto;display:grid;gap:1rem}
+.viewer-form .field{width:100%;box-sizing:border-box}
+.avatar-pick{width:clamp(38px,6vw,64px);aspect-ratio:1;border:2px solid #ffffff33;border-radius:12px;background:var(--viewer-color);color:white;font-weight:bold;font-size:1.15em}
+.avatar-pick[aria-pressed="true"]{border-color:white}
+.viewer-error{min-height:1.2em;color:#ff9898}
+@media(max-height:460px){.profiles-page{padding-block:1vh 4vh}.viewer-avatar{max-width:88px}.viewer-grid{grid-template-columns:repeat(auto-fit,minmax(min(85px,23vw),1fr))}}
+
+.schedule{margin-block:14px 6px;border-top:1px solid #ffffff26;padding-top:12px}
+.schedule-toggle{font-size:.9em;padding:.55em .95em}
+.schedule-rows{margin-top:10px}
+.schedule-row{display:grid;grid-template-columns:max-content minmax(0,1fr) auto;gap:.75em;align-items:center;padding:.58em .55em;border-bottom:1px solid #ffffff16;font-size:.92em}
+.schedule-row.is-now{background:#fe635523;border-radius:6px}
+.schedule-row small{color:#ffb0a7;text-transform:uppercase;font-weight:bold}
+.schedule-time{color:#d0c3c6;font-variant-numeric:tabular-nums}
+
+/* TV guide: categories, station list, then the tuned picture and the day’s programming. */
+.live-layout3{display:grid;grid-template-columns:minmax(124px,18fr) minmax(180px,29fr) minmax(250px,46fr);gap:clamp(10px,1.6vw,25px);align-items:start}
+.live-layout3>.live-groups{position:static;max-height:min(73vh,740px);padding:8px;scrollbar-color:#ffffff4a transparent}
+.live-layout3 .live-header{padding:.25em .3em}
+.live-layout3 .live-header h2{margin:.15em 0}
+.live-layout3 .live-results,.live-layout3 .live-detail{min-width:0}
+.live-layout3 .live-channels{max-height:65vh;overflow:auto;padding:4px 7px 14px 4px;scroll-padding:7px;scrollbar-width:thin}
+.live-channel-list{display:grid;gap:clamp(5px,.8vh,10px)}
+.live-channel-row{width:100%;min-width:0;display:grid;grid-template-columns:clamp(38px,4.5vw,80px) minmax(0,1fr) auto;align-items:center;gap:10px;text-align:left;padding:7px 10px;border:1px solid #ffffff20;border-radius:11px;background:#ffffff09;color:white}
+.live-channel-row .channel-art{width:100%;height:auto;aspect-ratio:16/10}
+.live-channel-row .channel-title{text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:700}
+.live-channel-row .live-row-mark{display:none;color:#ff958b}
+.live-channel-row.tuned{border-color:#ec756f;box-shadow:inset 3px 0 #e85b5d;background:#f575761c}
+.live-channel-row.tuned .live-row-mark{display:inline}
+.live-channel-row:focus,.live-layout3 .live-group:focus,.live-detail-tools button:focus{outline:2px solid #ffe0d5;outline-offset:1px;background-color:#ffb1a228;box-shadow:0 0 17px #ff846d4a;}
+.live-detail{border:1px solid #fff2;border-radius:15px;padding:clamp(8px,1vw,15px);background:linear-gradient(140deg,#332731e8,#161118ee)}
+.live-screen{width:100%;aspect-ratio:16/9;display:grid;place-items:center;text-align:center;background:radial-gradient(ellipse,#241923,#110f13);border-radius:8px;overflow:hidden;}
+.live-screen-status{color:#f2e3e8;margin:9px;padding:5px;font-weight:650}
+.live-detail-title{font-size:clamp(16px,1.45vw,28px);margin:.6em 0 0}
+.live-detail-tools{display:flex;flex-wrap:wrap;gap:6px;padding-top:8px}
+.live-detail-tools .btn{font-size:clamp(11px,1.05vw,16px);padding:.45em .68em}
+.live-layout3 .schedule-rows{max-height:25vh;overflow:auto;scrollbar-width:thin}
+.live-layout3 .schedule-row{font-size:clamp(11px,1vw,17px);padding:.45em .35em}
+.live-layout3 .live-group,.live-layout3 .channel-title{font-size:clamp(11px,1.2vw,20px)}
+@media(max-width:860px){.live-layout3{grid-template-columns:minmax(83px,17fr) minmax(128px,27fr) minmax(190px,42fr);gap:8px}.live-channel-row{gap:6px;padding:5px}.live-channel-row .live-row-mark{font-size:.68rem}.live-layout3 .live-header h2{font-size:1rem}}
+@media(max-height:530px) and (orientation:landscape){.live-page .live-top{margin-bottom:5px}.live-page .live-top h1{font-size:1.7rem}.live-layout3 .schedule-rows{max-height:18vh}.live-page{padding-top:8px}}
+@media(max-width:560px){.live-layout3{grid-template-columns:minmax(85px,24%) 1fr}.live-detail{grid-column:1/-1}.live-screen{max-height:220px}}
+.catalog-providers,.catalog-shelves{display:flex;gap:8px;align-items:center;overflow-x:auto;padding:5px 3px;scrollbar-width:thin}
+.catalog-shelves[hidden]{display:none}
+.catalog-providers .chip,.catalog-shelves .chip{flex:0 0 auto;white-space:nowrap;width:auto;max-width:none}
+.catalog-shelves .chip{font-size:.9em}
+.catalog-coverage{color:#d5bfc7;margin:.55em 0 .35em;font-size:clamp(11px,1.15vw,18px);min-height:1.25em}
+.live-screen{scroll-margin-top:calc(clamp(48px,8.2vh,84px) + 8px)}
+.live-tune-status{color:#f1c9c5;font-size:clamp(11px,.98vw,15px);margin:.45em 0 0;min-height:1.1em}
+
+/* Television uses an overscan-safe stage; its shelves scroll under a persistent featured carousel. */
+html[data-platform="tv"]{--tv-gutter:clamp(20px,4vw,76px);--tv-mast:clamp(44px,9vh,88px);--pad:var(--tv-gutter)}
+html[data-platform="tv"] .mast{height:var(--tv-mast);min-height:var(--tv-mast);gap:clamp(6px,1.4vw,24px)}
+html[data-platform="tv"] .mast nav button{font-size:clamp(11px,1.35vw,25px)}
+html[data-platform="tv"] #surface{min-height:calc(100vh - var(--tv-mast))}
+html[data-platform="tv"] body[data-page="home"] #surface{display:flex;flex-direction:column;max-height:calc(100vh - var(--tv-mast));overflow:hidden}
+html[data-platform="tv"] .hero,
+html[data-platform="tv"] .hero-pending{flex:0 0 auto;margin-inline:var(--tv-gutter)}
+html[data-platform="tv"] .hero{height:50vh;min-height:0}
+html[data-platform="tv"] .hero-copy{padding-left:clamp(12px,2.5vw,45px);padding-bottom:clamp(13px,4vh,48px);width:60%}
+html[data-platform="tv"] .hero h1{font-size:clamp(24px,5.2vw,96px)}
+html[data-platform="tv"] .hero .title-logo{max-height:13vh}
+html[data-platform="tv"] .hero .synopsis{-webkit-line-clamp:2;font-size:clamp(11px,1.25vw,25px)}
+html[data-platform="tv"] .home-shelves{min-height:0;flex:1 1 0;overflow:auto;overscroll-behavior:contain;scroll-padding:6px 0 4vh;padding-bottom:4vh;scrollbar-width:thin}
+html[data-platform="tv"] .home-shelves .shelf{margin-inline:var(--tv-gutter);padding-top:clamp(8px,1.8vh,32px)}
+html[data-platform="tv"] .home-shelves .row{padding:8px 8px 12px;scroll-padding-inline:8px;grid-auto-columns:calc((100% - 5 * var(--gap))/6)}
+html[data-platform="tv"] .detail-hero{padding-inline-end:var(--tv-gutter)}
+html[data-platform="tv"] .live-layout3 .live-groups{max-height:71vh}
+html[data-platform="tv"] .live-layout3 .live-channels{max-height:64vh}
+html[data-platform="tv"] button:focus-visible{outline:2px solid #fff4ef;outline-offset:2px;box-shadow:0 0 0 5px #ffc9bf56,0 0 20px #ec978877,inset 0 1px 0 #fff8}
+@media(max-height:480px){html[data-platform="tv"] .hero .synopsis{display:none}html[data-platform="tv"] .hero-copy .controls{margin-top:8px}}
+.live-detail,.live-layout3>.live-groups,.live-layout3 .live-header{
+  background:linear-gradient(155deg,#33242f,#17121beb 75%);
+  border:1px solid #f8d8ef34;border-radius:14px;
+  box-shadow:inset 0 1px 0 #ffffff19,0 12px 28px #06040975;
+}
+.live-channel-row,.live-layout3 .live-group{
+  background:linear-gradient(135deg,#f4d8ec13,#ccb0e507);
+}
+.live-channel-row:focus-visible,.live-layout3 .live-group:focus-visible,.live-screen:focus-visible{
+  outline:2px solid #ffded4;outline-offset:2px;
+  box-shadow:0 0 0 4px #fbb2ac47,0 0 15px #f09f8d69,inset 0 1px 0 #ffefe260;
+  background-color:#643c4a;
+}
+.live-screen{border:1px solid #ffc5b849;cursor:pointer;color:#fff}
+.live-screen:disabled{cursor:default}
+.live-screen.has-picture{background:#100c11}
+.live-box{position:relative}
+.row,.mast nav,.episodes,.live-layout3 .live-channels,.live-layout3>.live-groups{touch-action:pan-x pan-y}
+@media(max-height:510px) and (orientation:landscape){
+ .live-layout3>.live-groups{max-height:63vh}
+ .live-layout3 .live-channels{max-height:54vh}
+ .live-detail{padding:6px}
+ .live-layout3 .schedule-rows{max-height:14vh}
+}
+@media(max-width:560px) and (orientation:landscape){
+ .live-page{padding-left:8px;padding-right:8px}
+ .live-layout3{grid-template-columns:minmax(70px,20fr) minmax(92px,29fr) minmax(125px,42fr);gap:6px}
+ .live-detail{grid-column:auto}
+ .live-channel-row{grid-template-columns:28px minmax(0,1fr);gap:4px}
+ .live-channel-row.tuned .live-row-mark{display:none}
+}
+
+/* Read-only programme progress comes from the channel's published guide. */
+.live-program[hidden],.schedule-row[hidden]{display:none}
+.live-program{margin:.5rem 0 .12rem;padding:.55rem .66rem;border:1px solid #ffcec447;border-radius:10px;background:linear-gradient(135deg,#e58d8022,#38324462);font-size:clamp(11px,1vw,16px);min-width:0}
+.live-program-heading,.live-program-labels{display:flex;gap:.5em;align-items:center;min-width:0}
+.live-program-live{color:#ffc3b5;font-weight:800;font-size:.76em;letter-spacing:.08em;white-space:nowrap}
+.live-program-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.live-progress{display:block;width:100%;height:5px;margin:.5em 0;border:0;border-radius:99px;overflow:hidden;background:#fff3;appearance:none;-webkit-appearance:none}
+.live-progress::-webkit-progress-bar{border-radius:99px;background:#fff3}
+.live-progress::-webkit-progress-value{border-radius:99px;background:#ff927d}
+.live-progress::-moz-progress-bar{border-radius:99px;background:#ff927d}
+.live-program-labels{justify-content:space-between;color:#f2dbdc;font-size:.84em}
+
+/* Stable D-pad stops for descriptive content; ordinary touch scrolling is unchanged. */
+html[data-platform="tv"] .detail-synopsis-tv,
+html[data-platform="tv"] .detail-cast-tv,
+html[data-platform="tv"] .detail-cast-tv .actor{
+  scroll-margin-top:calc(var(--tv-mast) + 10px);
+  scroll-margin-bottom:14px;
+}
+html[data-platform="tv"] .detail-synopsis-tv,
+html[data-platform="tv"] .detail-cast-tv[tabindex="0"]{padding:.5rem .75rem;border:1px solid transparent;border-radius:12px;margin-bottom:.55rem}
+html[data-platform="tv"] .detail-cast-tv .actor{padding:.55rem .45rem;border:1px solid transparent;border-radius:12px;scroll-snap-align:start}
+html[data-platform="tv"] .detail-cast-tv .cast{padding:.65rem .62rem .9rem;scroll-padding-inline:.6rem}
+html[data-platform="tv"] :is(.detail-synopsis-tv,.detail-cast-tv,.detail-cast-tv .actor):focus{
+  outline:2px solid #fff0e8;outline-offset:2px;
+  border-color:#ffbcb47e;
+  background:linear-gradient(145deg,#ffccc027,#33415548);
+  box-shadow:0 0 0 4px #ffc7bb33,0 0 19px #e98e7966,inset 0 1px 0 #fff4;
+}
+
+/* Full-height programme guide with explicit, visible stops for the TV remote. */
+.epg-veil{align-items:center;justify-content:center;padding:clamp(10px,3vh,34px) var(--pad)}
+.epg-sheet{width:min(83vw,1080px);height:min(76vh,790px);max-height:calc(100vh - 24px);display:flex;flex-direction:column;gap:.7rem;overflow:hidden;padding:clamp(13px,2vw,27px)}
+.epg-header{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.epg-heading{min-width:0}.epg-heading h2{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.epg-heading .sheet-tag{margin:0 0 .25em;color:#ffc2b4}.epg-close{flex:none;font-size:clamp(11px,1vw,16px)}
+.epg-browser{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;scroll-padding:10px;padding:7px;touch-action:pan-y}
+.epg-list{display:grid;gap:7px}.epg-event{min-height:2.85em;border:1px solid #fff2;border-radius:10px;background:#fff1;padding:.55em .7em}
+.epg-event.is-now{background:#a95b502d}.epg-when{display:grid;gap:.15em}.epg-event .epg-day{color:#e4d8df;text-transform:none;font-weight:normal}.epg-title{overflow-wrap:anywhere}
+.epg-event:focus,.live-detail .schedule-row:focus{outline:2px solid #fff1e9;outline-offset:2px;background:#e993852f;box-shadow:0 0 0 4px #ffc5b544,0 0 13px #de998754}
+.live-guide-open{border-color:#ffc8b180;background:linear-gradient(140deg,#f6b7a737,#ad5e5925)}
+@media(max-height:450px){.epg-sheet{height:84vh}.epg-header h2{font-size:1.2rem}.epg-event{min-height:2.2em}}

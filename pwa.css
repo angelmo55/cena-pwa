@@ -1,0 +1,43 @@
+:root { color-scheme: dark; }
+[hidden] { display: none !important; }
+.mast .brand img { max-width: 49px; max-height: 49px; border-radius: 25%; }
+.mast .head-icons { margin-inline-start: auto; }
+.mast .install-cena { flex: none; }
+.install-guide {
+  width: min(90vw, 420px); padding: 24px; color: #fff5eb; background: #20191e;
+  border: 1px solid #c78b6c82; border-radius: 20px;
+  box-shadow: 0 18px 62px #000a, inset 0 1px #fff2;
+}
+.install-guide::backdrop { background: #0d0912b5; backdrop-filter: blur(5px); }
+.install-guide h2 { margin-block: 0 10px; }
+.install-guide p { line-height: 1.55; opacity: .9; }
+@media (orientation: portrait) and (max-width: 620px) {
+  .mast { display: grid; grid-template-columns: auto 1fr auto; grid-template-rows: 49px 39px; column-gap: 5px; }
+  .mast .head-icons { grid-column: 3; grid-row: 1; }
+  .mast .brand { grid-column: 1; grid-row: 1; }
+  .mast nav { grid-column: 1/-1; grid-row: 2; }
+  .mast nav button { min-height: 33px; padding-inline: 9px; }
+  .mast .head-icons button { width: 36px; height: 36px; margin-left: 3px; }
+  .mast .head-icons button svg { width: 19px; height: 19px; }
+  .hero .hero-copy { width: min(94%, 440px); }
+  .hero .hero-copy .synopsis { -webkit-line-clamp: 3; }
+  .detail-hero .detail-copy { width: 92%; }
+  .live-layout3 .live-detail { min-width: 0; }
+}
+.web-settings-dialog {
+  width: min(92vw, 540px); padding: clamp(18px,4vw,30px); color: #fff5eb;
+  background: linear-gradient(155deg,#2a212d,#15121c); border: 1px solid #e3a68376;
+  border-radius: 22px; box-shadow: 0 22px 66px #000c;
+}
+.web-settings-dialog::backdrop { background: #0f0a12aa; backdrop-filter: blur(7px); }
+.web-settings-dialog h2 { margin-bottom: 13px; }
+.web-settings-dialog p { line-height: 1.5; margin-bottom: 10px; color: #d9ccd3; }
+.web-settings-dialog input { width: 100%; margin-block: 5px 11px; }
+.web-settings-dialog .controls { justify-content: flex-end; }
+.web-connect-callout {
+  margin: clamp(10px,2.1vw,24px) var(--pad);
+  padding: clamp(12px,1.7vw,22px); border: 1px solid #d9997744;
+  border-radius: 17px; background: linear-gradient(125deg,#72556a2d,#51362837);
+  display: flex; align-items: center; gap: 12px 24px; flex-wrap: wrap; justify-content: space-between;
+}
+.web-connect-callout p { color: #d2c5cc; margin-top: 4px; line-height: 1.45; font-size: .88rem; }

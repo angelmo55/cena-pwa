@@ -1,0 +1,63 @@
+/* The player takes the place of the existing detail hero only while active. */
+.detail-hero.is-trailer {
+  margin-top: 0;
+  padding-top: 0;
+  min-height: 0;
+  height: 68vh;
+  max-height: 780px;
+  background: #000;
+}
+.detail-hero.is-trailer .detail-copy { visibility: hidden; pointer-events: none; }
+.detail-hero.is-trailer > .scenic,
+.detail-hero.is-trailer::before { visibility: hidden; }
+.detail-hero.is-trailer .trailer-layer {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 2;
+  isolation: isolate;
+  overflow: hidden;
+  background: #000;
+}
+.detail-hero.is-trailer .trailer-layer iframe {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: #000;
+}
+/* Put the restore action below the picture, not over the YouTube controls. */
+.trailer-active button.trailer-close,
+.detail-hero.is-trailer + button.trailer-close {
+  display: block;
+  position: relative;
+  margin: 10px auto 6px;
+  padding: 8px 16px;
+  min-height: 36px;
+  border: 1px solid rgba(255, 255, 255, .36);
+  border-radius: 7px;
+  color: #fff;
+  background: #222124;
+  font-size: .88rem;
+}
+.trailer-active button.trailer-close:focus,
+.detail-hero.is-trailer + button.trailer-close:focus {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}
+
+.trailer-tools{display:flex;justify-content:center;gap:.6em;align-items:center}
+.trailer-active .trailer-tools .trailer-close{margin:.45em 0}
+body.trailer-fullscreen{overflow:hidden}
+body.trailer-fullscreen .mast{visibility:hidden}
+.detail-hero.is-trailer.trailer-expanded .trailer-layer{
+ position:fixed;inset:0;z-index:90;isolation:auto;
+}
+body.trailer-fullscreen .detail-hero.is-trailer.trailer-expanded{z-index:32;overflow:visible}
+body.trailer-fullscreen .trailer-tools{
+ position:fixed;top:max(8px,env(safe-area-inset-top));right:max(12px,env(safe-area-inset-right));z-index:100;
+}
+body.trailer-fullscreen .trailer-tools .trailer-close{background:#120e10dc}
+@media (max-height:460px){body.trailer-fullscreen .trailer-tools .trailer-close{font-size:.73rem;min-height:28px;padding:.35em .65em}}

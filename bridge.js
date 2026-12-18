@@ -1,0 +1,536 @@
+/* Cena 1.5.4 web adapter. Credentials and activity are device-local; no server relay. */
+(function () {
+'use strict';
+const boxes=[{id:'saimo',name:'Saimo'},{id:'fenix',name:'Fênix Flix'}];
+const byId=Object.fromEntries(boxes.map(x=>[x.id,x]));
+const img='https://image.tmdb.org/t/p/';
+const api='https://api.themoviedb.org/3/';
+const asset=name=>new URL(name,document.baseURI).href;
+const demoMP4='https://media.w3.org/2010/05/sintel/trailer.mp4';
+const demoHLS='https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8';
+const list=x=>Array.isArray(x)?x:[];
+const str=(x,d='')=>typeof x==='string'?x.trim():d;
+const fold=x=>str(x).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+const num=(x,d=0)=>Number.isFinite(Number(x))?Number(x):d;
+const limit=(x,a,b)=>Math.min(b,Math.max(a,num(x,a)));
+const positive=x=>Number.isInteger(+x)&&+x>0;
+const stable=x=>[x.type,x.id].join(':');
+const unique=(xs,key)=>Array.from(new Map(xs.filter(Boolean).map(x=>[key(x),x])).values());
+const storeKey='cena-pwa-state-v1';
+const fresh=()=>({active:'default',viewers:[{id:'default',name:'Principal',avatar:0}],users:{},config:{}});
+let state;
+try{state=JSON.parse(localStorage.getItem(storeKey))||fresh();}catch(_){state=fresh();}
+if(!Array.isArray(state.viewers)||!state.users||!state.config)state=fresh();
+function save(){localStorage.setItem(storeKey,JSON.stringify(state));}
+function user(){return state.users[state.active]||(state.users[state.active]={favorites:{},progress:{},positions:{},requests:[]});}
+function webURL(raw,relative){
+  if(typeof raw!=='string'||raw.length>5000||/[\s\\]/.test(raw))return '';
+  try{const a=relative?new URL(raw,relative):new URL(raw);
+    return a.protocol==='https:'&&!a.username&&!a.password ? a.href : '';
+  }catch(_){return '';}
+}
+function assetURL(raw,base){return webURL(raw,base)||(/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?\//.test(str(raw))&&str(raw).startsWith(location.origin+'/')?raw:'');}
+const iconA=asset('demo-dragon.svg'), iconB=asset('demo-blender.svg');
+const demos=[
+ {id:'demo-sintel',type:'movie',source:'demo',title:'Sintel · Trailer',year:'2010',poster:iconA,backdrop:iconA,genres:['Animação','Fantasia'],synopsis:'Uma jovem aventureira atravessa terras geladas à procura de seu amigo dragão. Amostra em vídeo do curta aberto da Blender Foundation (CC BY 3.0).',trailerYouTubeId:'eRsGyueVLvQ'},
+ {id:'demo-blender',type:'series',source:'demo',title:'Curtas abertos · Blender',poster:iconB,backdrop:iconB,genres:['Animação'],year:'2010',synopsis:'Coleção demonstrativa com vídeos abertos da Blender Foundation. Os episódios abaixo servem para testar o catálogo, a reprodução e o botão de próximo episódio.',seasons:[{number:1,season:1,episodes:[
+  {id:'demo-sintel-clip',number:1,episode:1,title:'Sintel · Prévia',thumbnail:iconA,synopsis:'Trailer do curta Sintel, CC BY 3.0.'},
+  {id:'demo-bunny-clip',number:2,episode:2,title:'Big Buck Bunny',thumbnail:iconB,synopsis:'Curta de animação da Blender Foundation, CC BY 3.0.'}
+ ]}],seasonCount:1,trailerYouTubeId:'eRsGyueVLvQ'}
+];
+const demoChannel={id:'demo-hls',type:'live',source:'demo',title:'Demonstração HLS',logo:iconB,group:'Amostras de reprodução'};
+const found=new Map(), aliases=new Map(), network=new Map(), staticCache=new WeakMap(), livePaging=new Map(), liveViews=new Map();
+function remember(item){
+  if(found.size>=45000&&!found.has(item.source+'|'+stable(item)))found.delete(found.keys().next().value);
+  found.set(item.source+'|'+stable(item),item);
+  const k=identity(item);
+  if(k){if(aliases.size>=45000&&!aliases.has(k))aliases.delete(aliases.keys().next().value);const m=aliases.get(k)||new Map();m.set(item.source,item);aliases.set(k,m);}
+  return item;
+}
+function identity(x){const imdb=str(x.imdbId||x.ids?.imdb);if(/^tt\d+$/.test(imdb))return x.type+':'+imdb;
+  const tmdb=str(String(x.tmdbId||x.ids?.tmdb||''));if(/^\d+$/.test(tmdb))return x.type+':tmdb:'+tmdb;
+  return '';
+}
+function localFor(x){return found.get(x.source+'|'+stable(x))||demos.find(z=>z.id===x.id)||(x.id===demoChannel.id?demoChannel:x);}
+function epoch(v){if(v==null||v==='')return 0;const n=Number(v);if(!Number.isFinite(n)){const p=Date.parse(v);return Number.isFinite(p)?p:0;}return n<1e11?n*1000:n;}
+async function json(url,opts={},ttl=45000,refresh=false){
+  const key=[url,JSON.stringify(opts.headers||{})].join('|');const old=network.get(key);
+  if(!refresh&&old&&Date.now()<old.expires)return old.job;
+  if(network.size>=600)network.delete(network.keys().next().value);
+  const ctl=new AbortController(), timer=setTimeout(()=>ctl.abort(),8500);
+  const job=fetch(url,{credentials:'omit',referrerPolicy:'no-referrer',redirect:'error',...opts,signal:ctl.signal}).then(async r=>{
+    if(!r.ok)throw Error('HTTP '+r.status);
+    const body=await r.text();
+    if(body.length>45000000)throw Error('Arquivo acima do limite da versão web.');
+    return JSON.parse(body);
+  }).catch(e=>{if(network.get(key)?.job===job)network.delete(key);throw e;}).finally(()=>clearTimeout(timer));
+  network.set(key,{job,expires:Date.now()+ttl});return job;
+}
+function explain(e){return /^HTTP \d{3}$/.test(e?.message)?e.message:e?.message?.startsWith('Arquivo acima')?e.message:'Sem acesso pelo navegador. Confira o endereço e se o provedor permite CORS.';}
+async function setup(id,refresh){
+  const uri=webURL(state.config[id]);if(!uri)return null;
+  const data=await json(uri,{},120000,refresh);
+  if(!data||typeof data!=='object')throw Error('Formato inválido.');
+  if(data.format==='saimo-authorized-v1'||data.legacyFull)throw Error('Exportação TXT não suportada na versão web. Importe o catálogo autorizado em JSON.');
+  if(!Array.isArray(data)&&!['catalogs','items','sections','channels','streams','episodes','epg'].some(k=>Object.hasOwn(data,k)))throw Error('Use um manifesto Stremio ou um catálogo JSON autorizado.');
+  return {uri,data,id};
+}
+async function providers(arg,job){
+ return Promise.all(boxes.filter(p=>state.config[p.id]&&(!arg.source||arg.source===p.id)).map(async p=>{
+   try {const cfg=await setup(p.id,!!arg.refresh);return {provider:p.id,...await job(cfg)};}
+   catch(e){return {provider:p.id,error:/^Exportação|^Use um manifesto/.test(e.message)?e.message:explain(e)};}
+ }));
+}
+function normalizeEpisode(raw,season,base){
+  if(!raw||typeof raw!=='object')return null;
+  const n=Number(raw.episode??raw.number??raw.episode_number); if(!positive(n))return null;
+  const title=str(raw.title)||str(raw.name)||'Episódio '+n;
+  return {id:str(raw.id),number:n,episode:n,season,title,synopsis:str(raw.synopsis||raw.overview||raw.description).slice(0,6000),
+   thumbnail:webURL(raw.thumbnail||raw.still||raw.image||raw.thumbnailUrl,base), duration:num(raw.duration??raw.runtime,0),
+   _raw:raw};
+}
+function normalize(raw,src,defaultType,base){
+ if(!raw||typeof raw!=='object')return null;
+ const typ=str(raw.type,defaultType||'movie').toLowerCase();
+ const type=/^(live|channel|tv)$/.test(typ)?'live':/^(series|show|tvshow)$/.test(typ)?'series':typ==='movie'?'movie':'';
+ const id=str(String(raw.id??raw.channelId??raw.imdbId??'')), title=str(raw.title)||str(raw.name);
+ if(!type||!id||!title||id.length>160||title.length>250)return null;
+ const imdbId=str(raw.imdbId||raw.imdb_id||raw.ids?.imdb||(/^tt\d+$/.test(id)?id:'')), tmdbId=str(String(raw.tmdbId??raw.tmdb_id??raw.ids?.tmdb??''));
+ const seasonMap=new Map();
+ function add(season,e){if(!Number.isInteger(season)||season<0||season>100)return;
+   if(!seasonMap.has(season))seasonMap.set(season,[]);
+   const ep=normalizeEpisode(e,season,base);if(ep)seasonMap.get(season).push(ep);}
+ list(raw.seasons).forEach(s=>{if(!s||typeof s!=='object')return;const n=Number(s.number??s.season??s.season_number);if(Number.isInteger(n)&&n>=0&&n<=100&&!seasonMap.has(n))seasonMap.set(n,[]);list(s.episodes||s.videos).forEach(e=>add(n,e));});
+ list(raw.videos||raw.episodes).forEach(e=>{if(e)add(Number(e.season??e.season_number),e);});
+ const genres=unique((Array.isArray(raw.genres)?raw.genres:typeof raw.genre==='string'?raw.genre.split(','):[]).map(g=>typeof g==='string'?g.trim():str(g?.name)).filter(Boolean),fold);
+ const trailers=list(raw.trailerYouTubeIds).concat([raw.trailerYouTubeId],list(raw.trailers).map(t=>t?.source||t?.ytId),list(raw.trailerStreams).map(t=>t?.ytId)).filter(x=>typeof x==='string'&&/^[A-Za-z0-9_-]{11}$/.test(x));
+ const cast=list(raw.cast||raw.actors).map(p=>typeof p==='string'?{name:p}:p&&{name:str(p.name),role:str(p.role||p.character),photo:webURL(p.photo||p.headshot||p.image,base)}).filter(p=>p?.name).slice(0,24);
+ const seasons=Array.from(seasonMap,([number,episodes])=>({number,season:number,episodes:unique(episodes,e=>e.number).sort((a,b)=>a.number-b.number)})).sort((a,b)=>a.number-b.number);
+ return {id:type==='live'?src+':'+id:id,type,source:src,title,originalTitle:str(raw.originalTitle),year:String(raw.year||raw.releaseInfo||raw.releaseDate||'').match(/\d{4}/)?.[0]||'',imdbId,tmdbId,
+ poster:webURL(raw.poster||raw.posterUrl||raw.thumbnail,base), backdrop:webURL(raw.backdrop||raw.background||raw.backdropUrl,base),logo:webURL(raw.logo||raw.icon,base),synopsis:str(raw.synopsis||raw.description||raw.overview).slice(0,6000),
+ genres,cast,trailerYouTubeId:trailers[0],trailerYouTubeIds:[...new Set(trailers)].slice(0,8),trailerUrl:webURL(raw.trailerUrl,base),seasonCount:seasons.length||num(raw.seasonCount),seasons,
+ group:str(raw.group||raw.category,'Outros canais'),_raw:raw,_base:base,_sourceId:id};
+}
+function expose(item){const {_raw,_base,_sourceId,...out}=item;
+ if(out.seasons)out.seasons=out.seasons.map(s=>({...s,episodes:list(s.episodes).map(({_raw,...e})=>e)}));
+ const u=user(), f=u.favorites[stable(item)], p=u.progress[stable(item)];
+ return {...out,favorite:!!f,...(p?{progress:p.progress,resumeSeason:p.resumeSeason,resumeEpisode:p.resumeEpisode}:{})};}
+function route(cfg,res,type,id,extras){
+ const u=new URL(cfg.uri);u.hash='';
+ // Preserve authorized query parameters; never transfer them to another host.
+ const path=u.pathname.replace(/\/manifest\.json$/i,'').replace(/\/$/,'');
+ const ext=extras&&extras.toString()?'/'+extras.toString().replace(/\+/g,'%20'):'';
+ u.pathname=path+'/'+res+'/'+encodeURIComponent(type)+'/'+encodeURIComponent(id)+ext+'.json';
+ return u.href;
+}
+function extras(cat){return new Map(list(cat.extra).map(x=>[x.name,x]));}
+function isCatalog(c){return c&&typeof c==='object'&&typeof c.id==='string'&&/^(movie|series|tv|live|channel)$/.test(c.type);}
+async function catalogSection(cfg,c,arg,offset){
+ const allowed=extras(c), params=new URLSearchParams(), hasSkip=allowed.has('skip')||list(c.extraSupported).includes('skip');
+ // Use exact declared option when a manifest provides allowed values.
+ const options=list(allowed.get('genre')?.options);
+ const genre=options.find(x=>fold(x)===fold(arg.genre))||arg.genre;
+ if(arg.query&&(allowed.has('search')||list(c.extraSupported).includes('search')))params.set('search',arg.query);
+ if(genre&&(allowed.has('genre')||list(c.extraSupported).includes('genre')))params.set('genre',genre);
+ if(offset&&hasSkip)params.set('skip',String(offset));
+ const required=list(c.extraRequired).concat(list(c.extra).filter(x=>x.isRequired).map(x=>x.name));
+ if(required.some(x=>!params.has(x)))return null;
+ if(offset&&!hasSkip)return null;
+ const payload=await json(route(cfg,'catalog',c.type,c.id,params),{},45000,!!arg.refresh);
+ const raw=list(payload.metas||payload.items);const seen=raw.map(x=>normalize(x,cfg.id,c.type,cfg.uri)).filter(Boolean).map(remember);
+ const filtered=seen.filter(x=>matches(x,arg));
+ return {key:cfg.id+':'+c.type+':'+c.id,title:str(c.name,c.id),shelf:c.id,items:filtered,rawCount:raw.length,
+   next:hasSkip&&raw.length>0?String(offset+raw.length):null,first:seen[0]?.id||''};
+}
+function matches(x,a){return (!a.type||a.type===x.type)&&(!a.query||fold(x.title).includes(fold(a.query))||fold(x.originalTitle).includes(fold(a.query)))&&(!a.genre||!x.genres.length||x.genres.some(g=>fold(g)===fold(a.genre)));}
+function localCatalog(cfg){
+ const d=cfg.data, src=cfg.id, base=cfg.uri;
+ const prior=staticCache.get(d); if(prior?.[src])return prior[src];
+ const sections=list(d.sections).map((s,i)=>({key:src+':'+(str(s.key)||i),title:str(s.title||s.name,byId[src].name),items:list(s.items).map(x=>normalize(x,src,str(s.type),base)).filter(Boolean)}));
+ const top=(Array.isArray(d)?d:list(d.items)).map(x=>normalize(x,src,'movie',base)).filter(Boolean);
+ if(top.length)sections.unshift({key:src+':all',title:byId[src].name,items:top});
+ staticCache.set(d,{...prior,[src]:sections});return sections;
+}
+async function remoteCatalog(arg,phase){
+ const all=await providers(arg,async cfg=>{
+  const page=limit(arg.page,1,1200);
+  let c=list(cfg.data.catalogs).filter(isCatalog).filter(x=>!arg.type||arg.type===x.type||arg.type==='live'&&/^(live|tv|channel)$/.test(x.type));
+  if(arg.shelf)c=c.filter(x=>x.id===arg.shelf);
+  const shelves=unique(c.map(x=>({id:x.id,name:str(x.name,x.id),title:str(x.name,x.id)})),x=>x.id);
+  if(phase==='home')c=c.filter(x=>/^(movie|series)$/.test(x.type)).slice(0,7);
+  if(phase==='search'&&c.length>24)c=c.slice(0,24);
+  if(phase==='live')c=c.filter(x=>/^(live|tv|channel)$/.test(x.type)).slice(0,24);
+  const offsets={};const jobs=c.map(x=>{
+    const k=cfg.id+':'+x.type+':'+x.id;
+    if(phase==='live'){
+      const stateKey=cfg.uri+'|'+k;
+      let accum=livePaging.get(stateKey);
+      if(!accum){accum={items:[],seen:new Set(),next:0,loaded:0};livePaging.set(stateKey,accum);}
+      return (async()=>{
+       if(page>accum.loaded&&accum.next!==null){
+        if(!accum.pending){accum.pending=catalogSection(cfg,x,arg,accum.next).then(s=>{
+         if(!s){accum.next=null;return;}
+         let added=0;for(const item of s.items){if(accum.seen.has(stable(item)))continue;accum.seen.add(stable(item));accum.items.push(item);added++;}
+         accum.loaded++;accum.next=added&&s.next!=null?num(s.next):null;
+        }).finally(()=>delete accum.pending);}
+        await accum.pending;
+       }
+       if(accum.next!==null)offsets[k]=true;
+       return {items:accum.items};
+      })();
+    }
+    const stored=arg.offsets?.[k]; let at=0;
+    if(page>1&&phase!=='live'){if(!stored||typeof stored!=='object')return Promise.resolve(null);at=num(stored.skip,-1);if(at<0)return Promise.resolve(null);}
+    return catalogSection(cfg,x,arg,at).then(s=>{
+      if(s?.next&&(!stored||stored.first!==s.first))offsets[k]={skip:s.next,first:s.first};
+      else if(s&&stored?.first===s.first)s.items=[];
+      return s;
+    });
+  });
+  const settled=await Promise.allSettled(jobs);
+  const sections=settled.flatMap(v=>v.status==='fulfilled'&&v.value?[v.value]:[]);
+  const errors=settled.filter(x=>x.status==='rejected').map(x=>explain(x.reason));
+  const staticSections=localCatalog(cfg);
+  let total=0;
+  if(phase==='home')for(const s of staticSections)sections.push({...s,items:s.items.filter(x=>x.type!=='live').slice(0,20).map(remember)});
+  if(phase==='search'){
+   const rows=unique(staticSections.flatMap(s=>s.items).filter(x=>x.type!=='live'&&matches(x,arg)),stable);
+   const at=(page-1)*60;total=rows.length;
+   if(rows.length>at+60)offsets[cfg.id+':json']=true;
+   if(!arg.shelf)sections.push({key:cfg.id+':json',title:byId[cfg.id].name,items:rows.slice(at,at+60).map(remember)});
+  }
+  if(phase==='live'){
+   const staticLive=list(cfg.data.channels).map(x=>normalize(x,cfg.id,'live',cfg.uri)).filter(Boolean);
+   const rows=unique(staticLive.concat(staticSections.flatMap(s=>s.items).filter(x=>x.type==='live')).concat(sections.flatMap(s=>s.items)),stable).map(remember);
+   return {rows,remoteNext:Object.keys(offsets).length>0,errors};
+  }
+  return {sections,errors,offsets,shelves,total};
+ });
+ return all;
+}
+function collapse(items){const seen=new Map();items.forEach(x=>{const k=identity(x)||x.source+'|'+stable(x);if(!seen.has(k))seen.set(k,x);});return Array.from(seen.values());}
+function localEntry(e){
+ const {seasons,_raw,_base,...safe}=e;return safe;
+}
+function markConfigured(){return boxes.map(p=>({...p,configured:!!state.config[p.id]}));}
+function settings(){return {providers:markConfigured(),tmdbConfigured:!!state.config.tmdb};}
+function configForm(arg){
+ const id=arg.provider, tmdb=id==='tmdb', p=byId[id];if(!tmdb&&!p)return Promise.resolve({ok:false});
+ return new Promise((resolve,reject)=>{
+  const name=tmdb?'TMDB':p.name;
+  const dlg=document.createElement('dialog');dlg.className='web-settings-dialog';
+  const form=document.createElement('form'), title=document.createElement('h2'), help=document.createElement('p'), input=document.createElement('input'), status=document.createElement('p'), controls=document.createElement('div');
+  title.textContent='Configurar '+name;
+  help.textContent=tmdb?'Informe sua chave de API ou token de leitura do TMDB. O navegador guarda localmente; a chave não é incluída na página pública.':'Informe um catálogo JSON ou manifesto Stremio autorizado por '+name+' (HTTPS e CORS). Endereços não são publicados. A versão web não lê exportações TXT do aplicativo Android.';
+  input.className='field'; input.type='password';input.maxLength=5000;input.autocomplete='off';input.spellcheck=false;
+  input.setAttribute('aria-label',tmdb?'Chave ou token TMDB':'Endereço autorizado HTTPS');input.placeholder=tmdb?'Chave ou token de leitura':'https://…/manifest.json';
+  if(state.config[id])input.placeholder='Digite um valor novo para substituir';
+  status.setAttribute('role','status');status.className='viewer-error';
+  controls.className='controls';
+  const cancel=document.createElement('button'), remove=document.createElement('button'), submit=document.createElement('button');
+  cancel.type=remove.type='button';submit.type='submit';cancel.textContent='Cancelar';remove.textContent='Remover';submit.textContent='Salvar';cancel.className=remove.className='btn';submit.className='btn primary';remove.disabled=!state.config[id];
+  controls.append(cancel,remove,submit);form.append(title,help,input,status,controls);dlg.append(form);document.body.append(dlg);
+  dlg.addEventListener('close',()=>{input.value='';dlg.remove();resolve(settings());},{once:true});
+  cancel.onclick=()=>dlg.close();
+  function changed(value){const last=state.config[id]; if(value)state.config[id]=value;else delete state.config[id];
+   try{save();network.clear();found.clear();aliases.clear();livePaging.clear();liveViews.clear();dlg.close();}
+   catch(_){if(last)state.config[id]=last;else delete state.config[id];status.textContent='O navegador não permitiu salvar essa configuração.';}}
+  remove.onclick=()=>changed('');
+  form.onsubmit=e=>{
+   e.preventDefault();const v=input.value.trim();const safe=tmdb?(/^[A-Za-z0-9_.-]{20,600}$/.test(v)?v:''):webURL(v);
+   if(!safe){status.textContent=tmdb?'Formato da chave inválido.':'Use um endereço HTTPS válido.';input.focus();return;}changed(safe);
+  };
+  if(typeof dlg.showModal==='function'){dlg.showModal();input.focus();}else {dlg.remove();reject(Error('Este navegador não oferece a tela de configuração.'));}
+ });
+}
+function profiles(arg){
+ const {action,id}=arg, active=state.active;
+ if(!action)return {items:state.viewers,active};
+ if(action==='switch'){
+  if(!state.viewers.some(x=>x.id===id))return {error:'Perfil não encontrado.'};
+  state.active=id;save();return {items:state.viewers,active:state.active};
+ }
+ if(action==='create'||action==='rename'){
+  const name=str(arg.name),avatar=limit(arg.avatar,0,5);if(!name||name.length>24)return {error:'Informe um nome de até 24 caracteres.'};
+  if(state.viewers.some(x=>fold(x.name)===fold(name)&&x.id!==id))return {error:'Esse nome já está em uso.'};
+  if(action==='create'){
+   if(state.viewers.length>=6)return {error:'Limite de seis perfis.'};
+   const newId=crypto.randomUUID?crypto.randomUUID():Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-');
+   state.viewers.push({id:newId,name,avatar});state.active=newId;
+  }else{
+   const row=state.viewers.find(x=>x.id===id);if(!row)return {error:'Perfil não encontrado.'};
+   Object.assign(row,{name,avatar});
+  }
+  save();return {items:state.viewers,active:state.active};
+ }
+ return {error:'Ação indisponível.'};
+}
+function decorate(x){const d=expose(x);return {...d,poster:d.poster||undefined,backdrop:d.backdrop||undefined};}
+function tmdbReady(){return !!state.config.tmdb;}
+function tmdbPath(path,params){
+ const key=str(state.config.tmdb), u=new URL(path,api), headers={};
+ if(!key)return Promise.resolve(null);
+ Object.entries(params||{}).forEach(([k,v])=>{if(v!==undefined&&v!==null&&v!=='')u.searchParams.set(k,v);});
+ if(/^[A-Fa-f0-9]{32}$/.test(key))u.searchParams.set('api_key',key);else headers.Authorization='Bearer '+key;
+ return json(u.href,{headers},180000).catch(()=>null);
+}
+async function matchTmdb(item){
+ if(!tmdbReady()||item.source==='demo'||item.type==='live')return '';
+ if(/^\d+$/.test(item.tmdbId||''))return item.tmdbId;
+ const kind=item.type==='series'?'tv':'movie';
+ if(/^tt\d+$/.test(item.imdbId||'')){
+   const hits=await tmdbPath('find/'+item.imdbId,{external_source:'imdb_id'});
+   return list(hits?.[kind+'_results'])[0]?.id||'';
+ }
+ if(!/^\d{4}$/.test(item.year||''))return '';
+ const info=await tmdbPath('search/'+kind,{query:item.originalTitle||item.title,language:'pt-BR',[kind==='tv'?'first_air_date_year':'year']:item.year});
+ const choices=list(info?.results).filter(x=>String(x.release_date||x.first_air_date||'').startsWith(item.year)&&[x.title,x.name,x.original_title,x.original_name].some(n=>n&&[item.title,item.originalTitle].some(y=>fold(y)===fold(n))));
+ return choices.length===1?choices[0].id:'';
+}
+function tmdbPoster(size,path){return /^\/[A-Za-z0-9_-]+\.(?:jpg|jpeg|png|webp)$/i.test(str(path))?img+size+path:'';}
+function tmdbTrailers(d){
+ return list(d?.videos?.results).filter(x=>x.site==='YouTube'&&/^Trailer$/i.test(x.type||'')&&/^[A-Za-z0-9_-]{11}$/.test(x.key||''))
+  .sort((a,b)=>Number(!!b.official)-Number(!!a.official)).map(x=>x.key);
+}
+async function metaTMDB(item,detail){
+ const id=await matchTmdb(item);if(!id)return item;
+ const kind=item.type==='series'?'tv':'movie', path=kind+'/'+id, append_to_response=detail?'credits,videos,external_ids':'videos';
+ const [pt,en]=await Promise.all([tmdbPath(path,{language:'pt-BR',append_to_response}),tmdbPath(path,{language:'en-US',append_to_response:'videos'})]);
+ if(!pt&&!en)return item;
+ const d=pt||en;
+ const y=[...new Set(tmdbTrailers(pt).concat(tmdbTrailers(en),list(item.trailerYouTubeIds),item.trailerYouTubeId).filter(Boolean))].slice(0,8);
+ const cast=list(pt?.credits?.cast).slice(0,18).map(x=>({name:x.name,role:x.character,photo:tmdbPoster('w185',x.profile_path)})).filter(x=>x.name);
+ const genres=list(pt?.genres).map(x=>x.name).filter(Boolean);
+ return {...item,tmdbId:String(id),imdbId:item.imdbId||pt?.external_ids?.imdb_id||pt?.imdb_id||'',synopsis:str(pt?.overview)||str(en?.overview)||item.synopsis,
+  poster:tmdbPoster('w500',d.poster_path)||item.poster,backdrop:tmdbPoster('w1280',d.backdrop_path)||item.backdrop,
+  cast:cast.length?cast:item.cast,genres:genres.length?genres:item.genres,
+  trailerYouTubeIds:y,trailerYouTubeId:y[0]||'',seasonCount:item.seasonCount||num(d.number_of_seasons)};
+}
+function providerType(x){return str(x?._raw?.type,x?.type||'movie');}
+function exactIDs(item,provider,cfg,mediaType){
+ const ident=identity(item);
+ const known=aliases.get(ident)?.get(provider);
+ const own=item.source===provider?localFor(item):known;
+ const complete=own?._raw||own?.source==='demo';
+ const indexed=complete?own:localCatalog(cfg).flatMap(s=>s.items).find(x=>x.type===item.type&&(ident&&identity(x)===ident||item.source===provider&&x.id===item.id));
+ if(indexed)return {id:indexed._sourceId||indexed.id,item:remember(indexed)};
+ if(own)return {id:own._sourceId||own.id,item:own};
+ const imdb=str(item.imdbId||item.ids?.imdb||(/^tt\d+$/.test(item.id)?item.id:''));
+ const declared=list(cfg.data.idPrefixes);const res=list(cfg.data.resources).find(r=>r&&typeof r==='object'&&r.name===mediaType);
+ const accepted=list(res?.idPrefixes).length?res.idPrefixes:declared;
+ if(imdb&&(!accepted.length||accepted.some(p=>imdb.startsWith(p))))return {id:imdb,item:null};
+ return {id:'',item:null};
+}
+function declared(data,name){return list(data.resources).some(x=>x===name||x?.name===name);}
+async function details(arg){
+ const hint=arg.item||arg;let item=localFor(hint);
+ if(!item.id)return {};
+ if(item.source==='demo')return decorate(item);
+ const options=await providers({source:item.source},async cfg=>{
+   const target=exactIDs(item,cfg.id,cfg,'meta');
+   if(!declared(cfg.data,'meta'))return target.item?{item:target.item}:{};
+   if(!target.id)return {};
+   const r=await json(route(cfg,'meta',providerType(item),target.id),{},90000);
+   const meta=normalize(r.meta||r.item,cfg.id,item.type,cfg.uri);
+   if(!meta)return {};
+   // preserve original id and playable rows from the provider's full catalog entry
+   return {item:{...item,...Object.fromEntries(Object.entries(meta).filter(([,v])=>v!==''&&(!Array.isArray(v)||v.length))),id:item.id,_raw:{...item._raw,...meta._raw}}};
+ });
+ if(options[0]?.item)item=remember(options[0].item);
+ item=await metaTMDB(item,true);
+ if(item.source!=='demo')remember(item);
+ return decorate(item);
+}
+async function season(arg){
+ const i=localFor(arg.item||arg), n=Number(arg.season);
+ if(!Number.isInteger(n)||n<0||n>100)return {episodes:[]};
+ const eps=list(i.seasons).find(s=>s.number===n)?.episodes||[];
+ const id=await matchTmdb(i);
+ if(!id)return {episodes:list(eps).map(({_raw,...x})=>x)};
+ const [pt,en]=await Promise.all([tmdbPath('tv/'+id+'/season/'+n,{language:'pt-BR'}),tmdbPath('tv/'+id+'/season/'+n,{language:'en-US'})]);
+ const ens=new Map(list(en?.episodes).map(e=>[e.episode_number,e]));const pts=new Map(list(pt?.episodes).map(e=>[e.episode_number,e]));
+ // Never invent playable IDs from TMDB. It enriches the provider's episode rows.
+ return {episodes:list(eps).map(({_raw,...e})=>{
+  const p=pts.get(e.number),f=ens.get(e.number);
+  return {...e,title:str(p?.name)||str(f?.name)||e.title,synopsis:str(p?.overview)||str(f?.overview)||e.synopsis,
+    thumbnail:tmdbPoster('w300',p?.still_path||f?.still_path)||e.thumbnail,duration:p?.runtime||f?.runtime||e.duration};
+ })};
+}
+function format(raw,uri){
+ const hint=str(raw.contentType||raw.mimeType||raw.format).toLowerCase(), path=new URL(uri).pathname;
+ if(/mpegurl|m3u8|hls/.test(hint)||/\.m3u8$/i.test(path))return 'hls';
+ if(/\.mpd$/i.test(path)||/dash/.test(hint))return 'dash';
+ return hint||'video';
+}
+function streamsFrom(raws,base,provider){
+ const items=[], disallowed=/\.(?:mkv|avi|torrent|zip|mpd)($|\?)/i;
+ let omitted=0;
+ for(const x of list(raws)){
+  const r=typeof x==='string'?{url:x}:x;if(!r||typeof r!=='object'){omitted++;continue;}
+  const url=webURL(r.url||r.playbackUrl||r.streamUrl,base);
+  const hd=r.behaviorHints||{};
+  if(!url||disallowed.test(url)||format(r,url)==='dash'||r.drm||r.headers||hd.proxyHeaders||hd.notWebReady||r.infoHash||r.externalUrl){omitted++;continue;}
+  const tt=str(r.quality)||(str((str(r.title)+' '+str(r.name)).match(/\b(4k|2160p|1080p|720p|480p)\b/i)?.[1]));
+  const tracks=list(r.subtitles||r.tracks).flatMap(t=>{
+   if(!t||t.kind&&t.kind!=='subtitles'&&t.kind!=='captions')return [];
+   const u=webURL(t.url||t.src,base);return u?[{url:u,lang:str(t.lang||t.srclang,'pt-BR'),label:str(t.label||t.name||t.lang,'Legenda')}]:[];
+  });
+  items.push({id:str(r.id),url,format:format(r,url),provider,quality:tt,audio:str(r.audio||r.language),subtitles:tracks});
+ }
+ return {items:unique(items,x=>x.provider+'|'+x.url),omitted};
+}
+function baseStreams(item,arg,episodeId){
+ const raw=item?._raw||{};
+ if(item?.type==='series'){
+   if(!positive(arg.episode)||arg.season==null)return [];
+   const ep=list(list(item.seasons).find(s=>s.number===Number(arg.season))?.episodes).find(e=>e.number===Number(arg.episode)||episodeId&&e.id===episodeId);
+   const row=ep?._raw||{};
+   return list(row.streams||row.sources).concat(row.url||row.streamUrl?[row]:[]);
+ }
+ return list(raw.streams||raw.sources).concat(raw.url||raw.streamUrl?[raw]:[]);
+}
+async function sources(arg){
+ const picked=arg.item||arg, item=localFor(picked);
+ if(item.source==='demo'||/^demo-/.test(item.id||'')){
+  const url=item.type==='live'||Number(arg.episode)===2?demoHLS:demoMP4;
+  return {items:[{id:item.id,provider:'Blender Foundation · CC BY 3.0',url,format:url===demoHLS?'hls':'video',quality:url===demoHLS?'Adaptativa':'MP4'}],errors:[]};
+ }
+ const result=await providers({},async cfg=>{
+   const known=exactIDs(item,cfg.id,cfg,'stream');let target=known.item;
+   if(!target&&known.id&&declared(cfg.data,'meta')&&item.type==='series'){
+    try{const r=await json(route(cfg,'meta','series',known.id));target=normalize(r.meta,cfg.id,'series',cfg.uri);}catch(_){}
+   }
+   let all=baseStreams(target,arg,arg.episodeId);
+   if(!all.length&&target){
+     const exact=cfg.data.streams?.[target._sourceId||target.id];
+     all=item.type==='series'?list(exact?.[String(arg.season)+':'+String(arg.episode)]):list(exact);
+   }
+   let id=known.id, type=providerType(target||item);
+   if(item.type==='series'){
+    const row=target?.seasons?.find(s=>s.number===Number(arg.season))?.episodes?.find(e=>e.number===Number(arg.episode));
+    if(row?.id)id=row.id;
+    else if(item.source===cfg.id&&str(arg.episodeId))id=str(arg.episodeId);
+    else if(/^tt\d+$/.test(known.id)&&positive(arg.episode)&&arg.season!=null&&Number.isInteger(Number(arg.season))&&Number(arg.season)>=0)id=known.id+':'+Number(arg.season)+':'+Number(arg.episode);
+    else id='';
+   }
+   if(id&&declared(cfg.data,'stream')){
+    try{const r=await json(route(cfg,'stream',type,id),{},12000);all=all.concat(list(r.streams||r.items));}
+    catch(e){return {...streamsFrom(all,cfg.uri,byId[cfg.id].name),error:explain(e)};}
+   }
+   return streamsFrom(all,cfg.uri,byId[cfg.id].name);
+ });
+ return {items:result.flatMap(r=>list(r.items)),errors:result.filter(r=>r.error).map(r=>({provider:r.provider,message:r.error})),
+   providers:Object.fromEntries(result.map(r=>[r.provider,{status:r.error?'error':r.items?.length?'ok':'noMatch',omitted:r.omitted||0}]))};
+}
+function guideItems(value){return Array.isArray(value)?value:list(value?.items||value?.programs);}
+function epgOut(raw){
+ const seen=new Set();
+ return guideItems(raw).flatMap(p=>{
+  if(!p||typeof p!=='object')return [];
+  const start=epoch(p.start||p.startMs||p.begin),end=epoch(p.end||p.endMs||p.stop),title=str(p.title||p.name).slice(0,180);
+  if(!title||start<=0||end<=start||end-start>86400000||end<Date.now()-120000)return [];
+  const id=start+'|'+end+'|'+title;if(seen.has(id))return [];seen.add(id);
+  return [{title,start,end,synopsis:str(p.synopsis||p.description).slice(0,1200)}];
+ }).sort((a,b)=>a.start-b.start).slice(0,200);
+}
+async function guide(arg){
+ if(arg.id===demoChannel.id)return {items:[],notice:'Amostra técnica sem programação oficial.'};
+ const channel=boxes.map(p=>found.get(p.id+'|live:'+arg.id)).find(Boolean);
+ if(!channel)return {items:[],notice:'Canal não encontrado.'};
+ const res=await providers({source:channel.source},async cfg=>{
+   const row=channel._raw||{};
+   let epg=guideItems(row.epg||row.guide||row.programs);
+   if(!epg.length&&cfg.data.epg&&typeof cfg.data.epg==='object')epg=guideItems(cfg.data.epg[row.epgId||channel._sourceId||arg.id]);
+   if(!epg.length){
+    const raw=row.epgUrl||row.guideUrl||str(cfg.data.epgUrl).replaceAll('{id}',encodeURIComponent(row.epgId||channel._sourceId||arg.id));
+    const candidate=webURL(raw,cfg.uri);
+    if(raw&&candidate){
+     const data=await json(candidate,{},30000);
+     epg=guideItems(data?.channels?.[row.epgId||channel._sourceId||arg.id]||data?.[row.epgId||channel._sourceId||arg.id]||data);
+    }
+   }
+   return {items:epgOut(epg),source:byId[cfg.id].name};
+ });
+ if(res[0]?.items?.length)return res[0];
+ return {items:[],notice:res[0]?.error||'A fonte não forneceu a programação deste canal.'};
+}
+function groups(rows){
+ const all=new Map();
+ rows.forEach(x=>{const name=x.group||'Outros canais',id=fold(name);const g=all.get(id)||{id,title:name,count:0};g.count++;all.set(id,g);});
+ return [{id:'all',title:'Todos os canais',count:rows.length},...Array.from(all.values()).sort((a,b)=>a.title.localeCompare(b.title,'pt-BR'))];
+}
+async function live(arg){
+ // JSON is cached; do not reload channel rows or guide for each move in the list.
+ const gathered=await remoteCatalog({type:'live',page:arg.page},'live'), clean=gathered.flatMap(p=>list(p.rows));
+ const rows=clean.concat(demoChannel);
+ const filtered=rows.filter(x=>(!arg.group||arg.group==='all'||fold(x.group)===arg.group)&&(!arg.query||fold(x.title).includes(fold(arg.query))));
+ const page=limit(arg.page,1,1200), k=[fold(arg.group),fold(arg.query)].join('|');
+ if(liveViews.size>=80&&!liveViews.has(k))liveViews.delete(liveViews.keys().next().value);
+ const seen=page>1&&liveViews.has(k)?liveViews.get(k):new Set();
+ const available=filtered.filter(x=>!seen.has(stable(x))), portion=available.slice(0,100);
+ portion.forEach(x=>seen.add(stable(x)));liveViews.set(k,seen);
+ const networkError=gathered.flatMap(x=>x.errors||x.error&&[x.error]||[])[0];
+ return {items:portion.map(decorate),groups:groups(rows),total:filtered.length,nextPage:available.length>100||gathered.some(r=>r.remoteNext)?page+1:0,notice:networkError||''};
+}
+async function home(arg){
+ const g=await remoteCatalog(arg,'home'), vod=g.flatMap(p=>list(p.sections)).map(s=>({...s,items:s.items.filter(x=>x.type!=='live').slice(0,20).map(decorate)})).filter(s=>s.items.length);
+ const notes=g.flatMap(r=>r.errors||r.error&&[r.error]||[]);
+ const demo={key:'demo',title:'Amostras de reprodução',items:demos.map(decorate)};
+ const favorites=Object.values(user().favorites).map(x=>({...x,favorite:true}));
+ const continued=Object.values(user().progress).reverse().filter(x=>x.progress>.006&&x.progress<.95).slice(0,30);
+ const sections=vod.concat([demo,{key:'favorites',title:'Minha lista',items:favorites},{key:'continue',title:'Continuar assistindo',items:continued}]);
+ const spotlight=collapse(vod.flatMap(s=>s.items).concat(demo.items)).slice(0,10);
+ return {sections,hero:spotlight,notice:notes[0]||'',requiresSources:!boxes.some(p=>state.config[p.id]),favorites,continueWatching:continued};
+}
+async function search(arg){
+ const g=await remoteCatalog(arg,'search'), p=limit(arg.page,1,1200);
+ const base=g.flatMap(r=>list(r.sections)).flatMap(s=>list(s.items)).filter(x=>x.type!=='live');
+ if(!arg.source&&p===1)base.push(...demos.filter(x=>matches(x,arg)));
+ const offsets=Object.assign({},...g.map(r=>r.offsets||{}));
+ const catalogs=Object.fromEntries(g.map(r=>[r.provider,{status:r.error?'error':r.errors?.length?'partial':'ok',exposedShelves:list(r.shelves).map(x=>({key:x.id,title:x.title})),complete:!list(r.shelves).length&&!r.error,matched:r.total||0}]));
+ const notes=g.flatMap(r=>r.errors||r.error&&[r.error]||[]);
+ return {items:collapse(base).map(decorate),offsets,nextPage:Object.keys(offsets).length?p+1:0,catalogs,notice:notes[0]||''};
+}
+async function genres(arg){
+ const counts=new Map();
+ const bump=(name,n=1)=>{if(name){const k=fold(name),g=counts.get(k)||{id:name,name,count:0};g.count+=n;counts.set(k,g);}};
+ const raw=await providers({},async cfg=>{
+  return {names:list(cfg.data.catalogs).filter(x=>isCatalog(x)&&(!arg.type||arg.type===x.type)).flatMap(x=>list(extras(x).get('genre')?.options)),
+    items:localCatalog(cfg).flatMap(s=>s.items)};
+ });
+ const existing=collapse(demos.concat(Array.from(found.values()),raw.flatMap(x=>list(x.items))));
+ existing.filter(x=>x.type!=='live'&&(!arg.type||x.type===arg.type)).forEach(x=>list(x.genres).forEach(n=>bump(n)));
+ raw.flatMap(x=>list(x.names)).forEach(n=>bump(n,0));
+ return {genres:Array.from(counts.values()).sort((a,b)=>a.name.localeCompare(b.name,'pt-BR'))};
+}
+function setFavorite(arg){
+ const i=arg.item;if(!i?.id)return {ok:false};
+ const f=user().favorites,k=stable(i);
+ if(arg.favorite){f[k]=localEntry(i);if(Object.keys(f).length>200)delete f[Object.keys(f)[0]];}
+ else delete f[k];
+ save();return {ok:true};
+}
+function saveProgress(p){
+ const item=p?.item,pos=num(p?.positionMs??p?.position),dur=num(p?.durationMs??p?.duration);
+ if(!item?.id||item.type==='live'||dur<1000||pos<0)return;
+ const u=user(), k=stable(item), current=localEntry(item);
+ const key=str(p.key||p.playbackKey)||[item.id,p.season??item.resumeSeason??'',p.episode??item.resumeEpisode??''].join(':');
+ if(pos<dur*.95)u.positions[key]=pos;else delete u.positions[key];
+ delete u.progress[k];u.progress[k]={...current,progress:pos/dur,resumeSeason:p.season??item.resumeSeason,resumeEpisode:p.episode??item.resumeEpisode};
+ if(Object.keys(u.progress).length>100)delete u.progress[Object.keys(u.progress)[0]];
+ if(Object.keys(u.positions).length>300)delete u.positions[Object.keys(u.positions)[0]];
+ try{save();}catch(_){}
+}
+function requestTitle(a){const t=str(a.title).slice(0,180);if(!t)return {ok:false};
+ const rows=user().requests;rows.push({title:t,year:a.year==null?null:num(a.year)});if(rows.length>100)rows.shift();save();return {ok:true,localOnly:true};}
+function artwork(arg){return Promise.all(list(arg.items).slice(0,9).map(i=>metaTMDB(localFor(i),false).then(decorate))).then(items=>({items}));}
+function media(method,arg){
+ const request=window.CenaWebPlayer?.request;if(typeof request!=='function')return Promise.resolve({ok:false});
+ return request.call(window.CenaWebPlayer,method,arg,(name,params)=>handler[name]?.(params||{}));
+}
+const handler={viewerProfiles:profiles, settings, configure:configForm, home, search, genres, artwork, detail:details, seasonDetails:season, live, guide, sources,
+ setFavorite, requestTitle, trailerState:()=>({ok:true})};
+['play','liveTune','liveStop','liveRect','liveProgram'].forEach(m=>handler[m]=a=>media(m,a));
+window.CenaWebStore={saveProgress,positionFor:key=>Number(user().positions[key])||0};
+window.CenaAdapter=handler;
+}());

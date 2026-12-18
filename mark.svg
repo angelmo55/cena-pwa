@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="night" x1="0" y1="0" x2="1" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#1D2533"/><stop offset=".49" stop-color="#0D131D"/><stop offset="1" stop-color="#080B12"/></linearGradient>
+    <linearGradient id="copper" x1="0" y1="0" x2="1" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#FFE0B5"/><stop offset=".48" stop-color="#F2A269"/><stop offset="1" stop-color="#C6643F"/></linearGradient>
+    <linearGradient id="glass" x1="0" y1="0" x2="1" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#CAD8F5" stop-opacity=".25"/><stop offset="1" stop-color="#61759B" stop-opacity=".025"/></linearGradient>
+    <radialGradient id="halo"><stop stop-color="#CD7951" stop-opacity=".22"/><stop offset="1" stop-color="#CD7951" stop-opacity="0"/></radialGradient>
+  </defs>
+  <rect width="512" height="512" fill="url(#night)"/>
+  <ellipse cx="252" cy="247" rx="217" ry="190" fill="url(#halo)"/>
+  <path fill="#DCE8FF" opacity=".035" d="M0 0h512v54L0 214z"/>
+  <rect x="99" y="99" width="314" height="314" rx="101" fill="url(#glass)" stroke="#A7B9DD" stroke-opacity=".12" stroke-width="2" transform="rotate(-9 256 256)"/>
+  <path d="M326 173a112 112 0 1 0 1 165" fill="none" stroke="#030407" stroke-opacity=".4" stroke-width="33" stroke-linecap="round" transform="translate(0 8)"/>
+  <path d="M326 173a112 112 0 1 0 1 165" fill="none" stroke="url(#copper)" stroke-width="31" stroke-linecap="round"/>
+  <path d="M226 219q0-14 12-8l79 38q14 7 0 14l-79 38q-12 6-12-8z" fill="#040608" opacity=".38" transform="translate(0 7)"/>
+  <path d="M226 219q0-14 12-8l79 38q14 7 0 14l-79 38q-12 6-12-8z" fill="url(#copper)"/>
+</svg>

@@ -1,0 +1,8 @@
+#opening-symbol{position:fixed;inset:0;z-index:9999;display:grid;place-items:center;overflow:hidden;background:radial-gradient(ellipse at 50% 55%,#260c19 0,#11090f 34%,#100e10 69%);animation:cena-opening 3.7s both;cursor:pointer}
+#opening-symbol:before,#opening-symbol:after{content:"";position:absolute;width:53vmin;height:53vmin;border:1px solid #d13c4d43;border-radius:50%;opacity:0;animation:cena-ring 2.7s .32s ease-out both}
+#opening-symbol:after{animation-delay:.59s}
+#opening-symbol img{width:27vmin;height:27vmin;min-width:88px;min-height:88px;display:block;filter:drop-shadow(0 0 24px #d728546c);animation:cena-mark 3.7s ease both}
+@keyframes cena-opening{0%,86%{opacity:1}100%{opacity:0}}
+@keyframes cena-ring{0%{opacity:0;transform:scale(.26)}18%{opacity:.65}100%{opacity:0;transform:scale(1.65)}}
+@keyframes cena-mark{0%{opacity:0;transform:scale(.61) rotate(-11deg);filter:blur(6px)}28%{opacity:1;transform:scale(1.06) rotate(0deg)}55%,79%{transform:scale(1)}100%{opacity:0;transform:scale(1.04)}}
+@media(prefers-reduced-motion:reduce){#opening-symbol,#opening-symbol img{animation:none}#opening-symbol:before,#opening-symbol:after{display:none}}
